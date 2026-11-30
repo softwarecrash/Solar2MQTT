@@ -93,5 +93,20 @@ jobs:
           python-version: '3.11'
       - name: Install build frontend
         run: python -m pip install pioarduino==6.2.0.post1
+      - name: Install firmware dependencies
+        shell: bash
+        env:
+          FIRMWARE_ENV: ${{ matrix.board }}
+        run: |
+          for attempt in 1 2 3; do
+            if pio pkg install -e "$FIRMWARE_ENV"; then
+              exit 0
+            fi
+            echo "Firmware dependency installation failed (attempt $attempt/3)."
+            if (( attempt < 3 )); then
+              sleep "$((attempt * 15))"
+            fi
+          done
+          exit 1
       - name: Build firmware
         run: pio run -e ${{ matrix.board }}
