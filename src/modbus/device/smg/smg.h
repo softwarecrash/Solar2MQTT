@@ -63,7 +63,7 @@ private:
         {226, MODBUS_TYPE_HOLDING, REGISTER_TYPE_INT16, DESCR_DCDC_Temperature, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
         {227, MODBUS_TYPE_HOLDING, REGISTER_TYPE_INT16, DESCR_Inverter_Temperature, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
         {229, MODBUS_TYPE_HOLDING, REGISTER_TYPE_U16, DESCR_Battery_Percent, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
-        {232, MODBUS_TYPE_HOLDING, REGISTER_TYPE_DIEMATIC_ONE_DECIMAL, DESCR_Battery_Load, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
+        {232, MODBUS_TYPE_HOLDING, REGISTER_TYPE_INT16_ONE_DECIMAL, DESCR_Battery_Load, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
         {233, MODBUS_TYPE_HOLDING, REGISTER_TYPE_DIEMATIC_ONE_DECIMAL, DESCR_Charge_Average_Current, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
         {234, MODBUS_TYPE_HOLDING, REGISTER_TYPE_INT16_ONE_DECIMAL, DESCR_PV_Charge_Current, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
     };
@@ -81,7 +81,8 @@ private:
                                                                                                               "Utility-PV-Battery",
                                                                                                               "PV-Utility-Battery",
                                                                                                               "PV-Battery-Utility",
-                                                                                                              "Reserved",
+                                                                                                              "PV-Utility-Battery (SUB)",
+                                                                                                              "PV-Utility-Feed (SUF)",
                                                                                                           }},
          nullptr, kConfigBlockStart, kConfigBlockCount},
         {302, MODBUS_TYPE_HOLDING, REGISTER_TYPE_CUSTOM_VAL_NAME, DESCR_Input_Voltage_Range, 0, {.bitfield = {
