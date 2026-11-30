@@ -11,6 +11,7 @@ public:
     virtual const modbus_register_t *getLiveRegisters() const override;
     virtual const modbus_register_t *getStaticRegisters() const override;
     const char *getName() const override;
+    bool selectRegisterProfile(MODBUS_COM &mCom);
     bool retrieveModel(MODBUS_COM &mCom, char *modelBuffer, size_t bufferSize) override;
     size_t getLiveRegistersCount() const override;
     size_t getStaticRegistersCount() const override;
@@ -29,6 +30,8 @@ private:
     static constexpr uint16_t kConfigBlockCount = 38;
     static constexpr uint16_t kSerialBlockStart = 186;
     static constexpr uint16_t kSerialBlockCount = 12;
+
+    bool _useAninerelOutputPriority = false;
 
     inline static const modbus_register_t registers_live[] = {
         {100, MODBUS_TYPE_HOLDING, REGISTER_TYPE_U32_HIGH_FIRST, DESCR_Fault_Code, 0, {}, nullptr, kStatusBlockStart, kStatusBlockCount},
@@ -68,6 +71,7 @@ private:
         {234, MODBUS_TYPE_HOLDING, REGISTER_TYPE_INT16_ONE_DECIMAL, DESCR_PV_Charge_Current, 0, {}, nullptr, kLiveBlockStart, kLiveBlockCount},
     };
 
+    template <bool UseAninerelOutputPriority>
     inline static const modbus_register_t registers_static[] = {
         {300, MODBUS_TYPE_HOLDING, REGISTER_TYPE_CUSTOM_VAL_NAME, DESCR_Output_Mode, 0, {.bitfield = {
                                                                                                    "Single",
@@ -81,7 +85,7 @@ private:
                                                                                                               "Utility-PV-Battery",
                                                                                                               "PV-Utility-Battery",
                                                                                                               "PV-Battery-Utility",
-                                                                                                              "Reserved",
+                                                                                                              UseAninerelOutputPriority ? "PV-Utility-Battery (SUB)" : "Reserved",
                                                                                                           }},
          nullptr, kConfigBlockStart, kConfigBlockCount},
         {302, MODBUS_TYPE_HOLDING, REGISTER_TYPE_CUSTOM_VAL_NAME, DESCR_Input_Voltage_Range, 0, {.bitfield = {

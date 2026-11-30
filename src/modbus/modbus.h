@@ -93,6 +93,7 @@ private:
     int _txPin;
     ModbusDevice *device = nullptr; 
     MODBUS_COM _mCom;
+    bool _retrySmgRegisterProfile = false;
 
     volatile bool _powmrLivePassCompleted = false;
     volatile bool _powmrDumpRunning = false;
