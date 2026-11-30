@@ -118,6 +118,9 @@ bool MODBUS::Init()
 
 void MODBUS::prepareRegisters()
 {
+    _retrySmgRegisterProfile = device->getProtocol() == MODBUS_SMG &&
+                               !static_cast<SMG *>(device)->selectRegisterProfile(_mCom);
+
     const modbus_register_t *registers_live = device->getLiveRegisters();
     const modbus_register_t *registers_static = device->getStaticRegisters();
 
@@ -157,7 +160,8 @@ void MODBUS::loop()
     {
         cur_info_registers = &static_info;
     }
-    switch (_mCom.parseModbusToJson(*cur_info_registers))
+    const response_type_t readResult = _mCom.parseModbusToJson(*cur_info_registers);
+    switch (readResult)
     {
     case READ_OK:
         connectionCounter = 0;
@@ -185,6 +189,20 @@ void MODBUS::loop()
         if (requestCallback && !_powmrLivePassCompleted)
         {
             requestCallback();
+        }
+    }
+
+    if (_retrySmgRegisterProfile && readResult == READ_OK)
+    {
+        _retrySmgRegisterProfile = false;
+        static_cast<SMG *>(device)->selectRegisterProfile(_mCom);
+        const modbus_register_t *selectedRegisters = device->getStaticRegisters();
+        if (selectedRegisters != static_info.registers)
+        {
+            static_info.registers = selectedRegisters;
+            static_info.curr_register = 0;
+            requestStaticData = true;
+            _mCom.clearReadCache();
         }
     }
 

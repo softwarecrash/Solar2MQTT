@@ -63,12 +63,37 @@ const modbus_register_t *SMG::getLiveRegisters() const
 
 const modbus_register_t *SMG::getStaticRegisters() const
 {
-    return registers_static;
+    return _useAninerelOutputPriority ? registers_static<true> : registers_static<false>;
 }
 
 const char *SMG::getName() const
 {
     return _name;
+}
+
+bool SMG::selectRegisterProfile(MODBUS_COM &mCom)
+{
+    _useAninerelOutputPriority = false;
+
+    // A different identity selects the generic table. Only read errors need a retry.
+    uint16_t layoutCode = 0;
+    if (!mCom.readHoldingBlockOnce(184, 1, &layoutCode, 1, MODBUS_DETECTION_TIMEOUT_MS))
+        return false;
+    if (layoutCode != 11)
+        return true;
+
+    uint16_t modelCode = 0;
+    if (!mCom.readHoldingBlockOnce(171, 1, &modelCode, 1, MODBUS_DETECTION_TIMEOUT_MS))
+        return false;
+    if (modelCode != 0x7803)
+        return true;
+
+    uint16_t ratedPowerBlock[2] = {};
+    if (!mCom.readHoldingBlockOnce(643, 2, ratedPowerBlock, 2, MODBUS_DETECTION_TIMEOUT_MS))
+        return false;
+
+    _useAninerelOutputPriority = ratedPowerBlock[0] == 4200;
+    return true;
 }
 
 bool SMG::retrieveModel(MODBUS_COM &mCom, char *modelBuffer, size_t bufferSize)
@@ -124,5 +149,5 @@ size_t SMG::getLiveRegistersCount() const
 
 size_t SMG::getStaticRegistersCount() const
 {
-    return sizeof(registers_static) / sizeof(modbus_register_t);
+    return sizeof(registers_static<false>) / sizeof(modbus_register_t);
 }
