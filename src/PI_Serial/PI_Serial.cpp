@@ -1,11 +1,12 @@
 #include "PiReplyReader.h"
 #include "SerialSettingsGuard.h"
-#include "SerialSettingsGuard.h"
+#include "solar/InverterHardware.h"
 // #define isDEBUG
 #include "ArduinoJson.h"
 #include "PI_Serial.h"
 
 #include <ctype.h>
+#include <cmath>
 // static
 #include "QPI.h"
 #include "QPIRI.h"
@@ -157,6 +158,47 @@ bool hasRevoSignature(int qpiriFields, int qpigsFields, int qallFields)
            qpigsFields >= 21 &&
            qpiriFields > 0 &&
            qpiriFields <= 21;
+}
+
+bool parsePowMrPiBusValues(const String &reply, double &voltage, double &temperature)
+{
+    // The standard PI30 QPIGS layouts share these fields in the 17-field base frame.
+    constexpr int kBaseFieldCount = 17;
+    constexpr int kBusVoltageIndex = 7;
+    constexpr int kBusTemperatureIndex = 11;
+    constexpr int kStatusIndex = 16;
+    char payload[PiReplyReader::kMaxReplyBytes];
+    reply.toCharArray(payload, sizeof(payload));
+    char *fields[kBaseFieldCount];
+    if (pi_split_fields(payload, ' ', fields, kBaseFieldCount) != kBaseFieldCount)
+    {
+        return false;
+    }
+
+    const char *status = fields[kStatusIndex];
+    const size_t statusBits = strspn(status, "01");
+    if (statusBits < 8 || status[statusBits] != '\0')
+    {
+        return false;
+    }
+
+    const auto readNumber = [](const char *field, double &value)
+    {
+        const char *digits = (*field == '-' || *field == '+') ? field + 1 : field;
+        char *end = nullptr;
+        value = strtod(field, &end);
+        // PI30 uses fixed-width decimal fields, with up to four whole digits.
+        return end != field && *end == '\0' &&
+               digits[strspn(digits, "0123456789.")] == '\0' && std::fabs(value) < 10000.0;
+    };
+    if (!readNumber(fields[kBusVoltageIndex], voltage) || voltage < 0.0 ||
+        !readNumber(fields[kBusTemperatureIndex], temperature))
+    {
+        return false;
+    }
+    voltage = pi_parse_float2(fields[kBusVoltageIndex]);
+    temperature = pi_parse_float2(fields[kBusTemperatureIndex]);
+    return true;
 }
 
 void restoreJsonObject(JsonObject target, JsonObjectConst backup)
@@ -495,15 +537,27 @@ bool PI_Serial::loop()
             {
                 modbus->loop();
 
-                // The Modbus driver marks a completed PowMr live pass so the
-                // outer PI layer can publish one coherent state update. Pure
-                // MODBUS_POWMR stays Modbus-only. The explicit
-                // MODBUS_POWMR_PI mode may add selected PI30-only fields.
-                if (isPowMrProtocol(protocol) && modbus->consumePowMrLivePassCompleted())
+                const auto livePass = modbus->consumePowMrLivePass();
+                if (isPowMrProtocol(protocol) && livePass != MODBUS::PowMrLivePass::None)
                 {
                     if (isPowMrPiHybridProtocol(protocol))
                     {
                         pollPowMrPiSupplement();
+                    }
+                    else if (protocol == MODBUS_POWMR && forcedProtocol == NoD)
+                    {
+                        if (!modbus->connection)
+                        {
+                            powMrPiBusState = PowMrPiBusState::Pending;
+                            powMrPiBusProbeFailures = 0;
+                            get.raw.qpigs = "";
+                            liveData.remove(DESCR_Inverter_Bus_Voltage);
+                            liveData.remove(DESCR_Inverter_Bus_Temperature);
+                        }
+                        else if (livePass == MODBUS::PowMrLivePass::WithData)
+                        {
+                            pollPowMrPiBus();
+                        }
                     }
 
                     if (requestCallback)
@@ -1291,6 +1345,64 @@ bool PI_Serial::requestUnsupportedPiDynamic()
     return true;
 }
 
+const char *PI_Serial::powMrPiBusStatus() const
+{
+    if (protocol != MODBUS_POWMR || forcedProtocol != NoD)
+    {
+        return nullptr;
+    }
+    switch (powMrPiBusState)
+    {
+    case PowMrPiBusState::Pending: return "pending";
+    case PowMrPiBusState::Unsupported: return "unsupported";
+    case PowMrPiBusState::Supported: return "supported";
+    }
+    return nullptr;
+}
+
+void PI_Serial::pollPowMrPiBus()
+{
+    constexpr uint32_t kQpigsIntervalMs = 5000;
+    constexpr uint8_t kMaxProbeFailures = 3;
+    const uint32_t now = millis();
+    const bool alreadyQueried = powMrPiBusState == PowMrPiBusState::Supported || powMrPiBusProbeFailures != 0;
+    if (powMrPiBusState == PowMrPiBusState::Unsupported ||
+        (alreadyQueried && now - lastPowMrPiBusQueryAt < kQpigsIntervalMs))
+    {
+        return;
+    }
+    lastPowMrPiBusQueryAt = now;
+
+    // Read only QPIGS at the end of the Modbus pass, then restore the actual UART settings.
+    const unsigned int savedBaud = serialIntfBaud;
+    {
+        SerialSettingsGuard<HardwareSerial> restore(*my_serialIntf, SERIAL_8N1, _rxPin, _txPin, savedBaud);
+        beginSerial(2400);
+        get.raw.qpigs = requestData("QPIGS", g_inverterHardwareConfig.dirPin);
+    }
+    serialIntfBaud = savedBaud;
+
+    double voltage = 0;
+    double temperature = 0;
+    if (parsePowMrPiBusValues(get.raw.qpigs, voltage, temperature))
+    {
+        powMrPiBusState = PowMrPiBusState::Supported;
+        if (liveData[DESCR_Inverter_Bus_Voltage].set(voltage) &&
+            liveData[DESCR_Inverter_Bus_Temperature].set(normalizeQpigsBusTemperature(temperature)))
+        {
+            return;
+        }
+    }
+    // A rejected command is definitive. Silence and damaged frames can be transient.
+    else if (powMrPiBusState == PowMrPiBusState::Pending &&
+             (get.raw.qpigs == DESCR_req_NAK || ++powMrPiBusProbeFailures >= kMaxProbeFailures))
+    {
+        powMrPiBusState = PowMrPiBusState::Unsupported;
+    }
+    liveData.remove(DESCR_Inverter_Bus_Voltage);
+    liveData.remove(DESCR_Inverter_Bus_Temperature);
+}
+
 void PI_Serial::backupPowMrNativeState(JsonDocument &staticBackup, JsonDocument &liveBackup) const
 {
     staticBackup.set(staticData);
@@ -1660,7 +1772,7 @@ bool PI_Serial::sendCustomCommand()
     return true;
 }
 
-String PI_Serial::requestData(String command)
+String PI_Serial::requestData(String command, int txEnablePin)
 {
 
     String commandBuffer = "";
@@ -1673,11 +1785,19 @@ String PI_Serial::requestData(String command)
     {
         this->my_serialIntf->read();
     }
+    if (txEnablePin >= 0)
+    {
+        digitalWrite(txEnablePin, HIGH);
+    }
     this->my_serialIntf->write(command.c_str());
     this->my_serialIntf->write(highByte(getCRC(command)));
     this->my_serialIntf->write(lowByte(getCRC(command)));
     this->my_serialIntf->write(0x0D);
     this->my_serialIntf->flush();
+    if (txEnablePin >= 0)
+    {
+        digitalWrite(txEnablePin, LOW);
+    }
 
     delay(20);
     struct Transport
