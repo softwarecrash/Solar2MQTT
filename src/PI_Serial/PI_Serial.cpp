@@ -548,8 +548,11 @@ bool PI_Serial::loop()
                     {
                         if (!modbus->connection)
                         {
-                            powMrPiBusState = PowMrPiBusState::Pending;
-                            powMrPiBusProbeFailures = 0;
+                            if (powMrPiBusState != PowMrPiBusState::Supported)
+                            {
+                                powMrPiBusState = PowMrPiBusState::Pending;
+                                powMrPiBusProbeFailures = 0;
+                            }
                             get.raw.qpigs = "";
                             liveData.remove(DESCR_Inverter_Bus_Voltage);
                             liveData.remove(DESCR_Inverter_Bus_Temperature);

@@ -70,7 +70,6 @@ struct MqttHandler {
     unsigned long _lastReconnectAttempt = 0, _lastStatePublish = 0;
     unsigned long _delayedHaDiscoveryAt = 0, _haDiscoverySweepStartedMs = 0;
     bool _pendingHaDiscovery = false, _forceHaDiscovery = false;
-    bool _powMrPiBusCleanupDone = false;
     bool _powMrPiBusDiscoveryDeferred = false;
     bool _powMrPiBusAvailabilityDiscovery[2] = {};
     bool _pendingDelayedHaDiscovery = false, _pendingLegacyDs18Cleanup = false;
@@ -222,11 +221,24 @@ void powMrBusDiscovery()
     status["powMrPiBus"] = "unsupported";
     handler._mqtt.messages.clear();
     handler.publishHaDiscovery(false);
+    assert(handler._mqtt.messages.empty());
+    handler.publishHaDiscovery(true);
+    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
+    assert(handler.hasHaDiscoveryTopic(voltage) && handler.hasHaDiscoveryTopic(temperature));
+
+    status["protocol"] = "NoD";
+    status.remove("powMrPiBus");
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(true);
+    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
+    assert(handler.hasHaDiscoveryTopic(voltage) && handler.hasHaDiscoveryTopic(temperature));
+
+    // Explicit Modbus-only selection follows the existing discovery cleanup.
+    status["protocol"] = "MODBUS_POWMR";
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(true);
     assert(publishedDiscovery(handler, voltage, true) && publishedDiscovery(handler, temperature, true));
     assert(!handler.hasHaDiscoveryTopic(voltage) && !handler.hasHaDiscoveryTopic(temperature));
-    handler._mqtt.messages.clear();
-    handler.publishHaDiscovery(false);
-    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
 }
 
 String displayedBusReading(const MqttHandler &handler, const char *key)
@@ -279,6 +291,27 @@ void powMrBusAvailability()
     assert(lastRetainedMessage(handler, temperatureStateTopic)->payload == "49");
     assert(displayedBusReading(handler, DESCR_Inverter_Bus_Voltage) == "unavailable");
     assert(displayedBusReading(handler, DESCR_Inverter_Bus_Temperature) == "unavailable");
+
+    // The broker can still have the configs and last values after the ESP reboots.
+    MqttHandler restarted;
+    restarted._mqtt.messages = handler._mqtt.messages;
+    restarted._state.doc.set(handler._state.doc);
+    auto restartedStatus = restarted._state.doc["Status"].as<JsonObject>();
+    restartedStatus["protocol"] = "NoD";
+    restartedStatus.remove("powMrPiBus");
+    restarted._mqtt.publish(piAvailabilityTopic.c_str(), "true", true); // Last state before power loss.
+    restarted.loop();
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Voltage) == "unavailable");
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Temperature) == "unavailable");
+
+    restartedStatus["protocol"] = "MODBUS_POWMR";
+    restarted._state.doc["Status"]["powMrPiBus"] = "unsupported";
+    restarted.triggerHaDiscovery();
+    restarted.loop();
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Voltage) == "unavailable");
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Temperature) == "unavailable");
+    assert(lastRetainedMessage(restarted, voltageStateTopic)->payload == "422");
+    assert(lastRetainedMessage(restarted, temperatureStateTopic)->payload == "49");
 
     // Reconnect during an outage with periodic publishing enabled. Mask stale
     // availability before announcing the ESP, even before the next state publish.
@@ -383,7 +416,7 @@ int main() {
     assertSilent(handler);
     puts("HA discovery: disabled connect/reconnect, manual/queued publish and in-flight cleanup stay silent; enabled cleanup/configs pass.");
     powMrBusDiscovery();
-    puts("HA discovery: PowMr bus configs survive probing, are re-sent after broker restart and PI recovery, and are cleaned on unsupported devices.");
+    puts("HA discovery: PowMr bus configs survive failed AUTO probing and are re-sent after broker restart and PI recovery.");
     powMrBusAvailability();
     puts("HA availability: both PowMr AUTO PI sensors become unavailable during an outage, recover with fresh values, and preserve manual hybrid discovery.");
 }

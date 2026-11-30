@@ -45,7 +45,6 @@ private:
     bool _pendingFullPublish;
     bool _pendingHaDiscovery;
     bool _forceHaDiscovery;
-    bool _powMrPiBusCleanupDone = false;
     bool _powMrPiBusDiscoveryDeferred = false;
     bool _powMrPiBusAvailabilityDiscovery[2] = {};
     bool _pendingLegacyDs18Cleanup;

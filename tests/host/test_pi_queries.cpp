@@ -379,6 +379,20 @@ static void powMrAutoBusPolling()
     driver.sendCommand("powmr pi PEa");
     tick(driver);
     assert(driver.commands.size() == 4 && driver.get.raw.commandAnswer == "MODBUS");
+
+    for (unsigned i = 0; i < driver.modbusStub.MAX_CONNECTION_ATTEMPTS; ++i)
+        modbusRead(driver, READ_FAIL, true);
+    assert(!driver.connection && std::strcmp(driver.powMrPiBusStatus(), "supported") == 0);
+    assert(liveData[DESCR_Inverter_Bus_Voltage].isNull() && liveData[DESCR_Inverter_Bus_Temperature].isNull());
+
+    driver.qpigsReply = "NOA";
+    for (int i = 0; i < 3; ++i)
+        modbusRead(driver, READ_OK, true, 5000);
+    assert(driver.connection && std::strcmp(driver.powMrPiBusStatus(), "supported") == 0);
+    driver.qpigsReply = kPowMrQpigs;
+    modbusRead(driver, READ_OK, true, 5000);
+    assert(driver.commands.size() == 8);
+    assert(liveData[DESCR_Inverter_Bus_Voltage] == 422 && liveData[DESCR_Inverter_Bus_Temperature] == 49);
 }
 
 static void powMrInvalidProbeAndReconnect()

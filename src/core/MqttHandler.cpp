@@ -72,6 +72,11 @@ const char *getPowMrPiBusStatus(const JsonDocument &snapshot)
 {
     const JsonObjectConst status = snapshot["Status"].as<JsonObjectConst>();
     const char *protocol = status["protocol"] | "";
+    if (strcmp(protocol, "NoD") == 0)
+    {
+        // Keep retained bus sensors offline while inverter detection is pending.
+        return "pending";
+    }
     return strcmp(protocol, "MODBUS_POWMR") == 0 ? status["powMrPiBus"].as<const char *>() : nullptr;
 }
 
@@ -1137,13 +1142,8 @@ void MqttHandler::publishHaDiscovery(bool force)
 
     const char *protocol = snapshot["Status"]["protocol"] | "";
     const bool powMrModbus = strcmp(protocol, "MODBUS_POWMR") == 0;
-    const char *busStatus = getPowMrPiBusStatus(snapshot);
-    const bool keepBusSensors = busStatus != nullptr &&
-                                (strcmp(busStatus, "pending") == 0 || strcmp(busStatus, "supported") == 0);
-    const bool cleanBusSensors = powMrModbus && !keepBusSensors;
-    // A failed startup probe can finish after the reconnect discovery pass.
-    force = force || (cleanBusSensors && !_powMrPiBusCleanupDone);
-    _powMrPiBusCleanupDone = cleanBusSensors;
+    // Keep registered AUTO bus sensors while waiting for valid PI readings.
+    const bool keepBusSensors = getPowMrPiBusStatus(snapshot) != nullptr;
 
     const JsonObjectConst liveValues = snapshot["LiveData"].as<JsonObjectConst>();
     if (!keepBusSensors)
@@ -1219,7 +1219,7 @@ void MqttHandler::publishHaDiscovery(bool force)
                 purgeHaDiscoveryComponent(_mqtt, deviceId, "sensor", key);
                 purgeHaDiscoveryComponent(_mqtt, deviceId, "binary_sensor", key);
             }
-            if (cleanBusSensors)
+            if (!keepBusSensors)
             {
                 for (const char *key : kPowMrPiBusKeys)
                 {
