@@ -85,14 +85,24 @@ bool SMG::selectRegisterProfile(MODBUS_COM &mCom)
     uint16_t modelCode = 0;
     if (!mCom.readHoldingBlockOnce(171, 1, &modelCode, 1, MODBUS_DETECTION_TIMEOUT_MS))
         return false;
-    if (modelCode != 0x7803)
+    uint16_t expectedRatedPower;
+    switch (modelCode)
+    {
+    case 0x7803:
+        expectedRatedPower = 4200;
+        break;
+    case 0x7903:
+        expectedRatedPower = 6200;
+        break;
+    default:
         return true;
+    }
 
     uint16_t ratedPowerBlock[2] = {};
     if (!mCom.readHoldingBlockOnce(643, 2, ratedPowerBlock, 2, MODBUS_DETECTION_TIMEOUT_MS))
         return false;
 
-    _useAninerelOutputPriority = ratedPowerBlock[0] == 4200;
+    _useAninerelOutputPriority = ratedPowerBlock[0] == expectedRatedPower;
     return true;
 }
 
