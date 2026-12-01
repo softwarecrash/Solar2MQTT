@@ -75,6 +75,7 @@ private:
     byte qexCounter = 0;
 
     void prepareRegisters();
+    void restartStaticRead();
     void stabilizeSerial();
     static void powmrDumpTask(void *param);
     void runPowmrDump();

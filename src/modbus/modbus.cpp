@@ -137,6 +137,13 @@ void MODBUS::prepareRegisters()
     previousTime = millis();
 }
 
+void MODBUS::restartStaticRead()
+{
+    _mCom.clearReadCache();
+    static_info.curr_register = 0;
+    requestStaticData = true;
+}
+
 void MODBUS::loop()
 {
     if (device == nullptr)
@@ -200,9 +207,7 @@ void MODBUS::loop()
         if (selectedRegisters != static_info.registers)
         {
             static_info.registers = selectedRegisters;
-            static_info.curr_register = 0;
-            requestStaticData = true;
-            _mCom.clearReadCache();
+            restartStaticRead();
         }
     }
 
@@ -929,9 +934,7 @@ String MODBUS::requestData(String command)
                    _mCom.getLastWriteResultText() + ")";
         }
 
-        _mCom.clearReadCache();
-        static_info.curr_register = 0;
-        requestStaticData = true;
+        restartStaticRead();
         return String("OK: Max charging current = ") + amps + " A";
     }
 
