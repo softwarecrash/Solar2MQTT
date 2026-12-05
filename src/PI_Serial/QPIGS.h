@@ -153,6 +153,11 @@ const char *const P005GS[][28] = {
     {DESCR_Local_Parallel_ID, "0"},             // b
 };
 
+static inline double normalizeQpigsBusTemperature(double value)
+{
+  return value > 150.0 && value < 1000.0 ? pi_round_to_int(value) / 10.0 : value;
+}
+
 bool PI_Serial::PIXX_QPIGS()
 {
   const char *const *qpigsList = nullptr;
@@ -225,11 +230,8 @@ bool PI_Serial::PIXX_QPIGS()
       {
         return;
       }
-      const double busTemperature = liveData[DESCR_Inverter_Bus_Temperature].as<double>();
-      if (busTemperature > 150.0 && busTemperature < 1000.0)
-      {
-        liveData[DESCR_Inverter_Bus_Temperature] = pi_round_to_int(busTemperature) / 10.0;
-      }
+      liveData[DESCR_Inverter_Bus_Temperature] =
+          normalizeQpigsBusTemperature(liveData[DESCR_Inverter_Bus_Temperature].as<double>());
     };
     auto applyDirectPvPower = [&](bool updateCurrent) {
       if (liveData[DESCR_PV_Charging_Power].isNull() && liveData[DESCR_PV_Input_Power].isNull())

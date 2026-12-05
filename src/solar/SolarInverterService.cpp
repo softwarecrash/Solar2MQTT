@@ -562,6 +562,16 @@ void SolarInverterService::refreshRawState()
         return;
     }
 
+    JsonObject status = _state.status();
+    if (const char *busStatus = _simulationEnabled ? nullptr : _client->powMrPiBusStatus())
+    {
+        status["powMrPiBus"] = busStatus;
+    }
+    else
+    {
+        status.remove("powMrPiBus");
+    }
+
     _state.updateRaw("QPI", _client->get.raw.qpi);
     _state.updateRaw("QSVFW2", _client->get.raw.qsvfw2);
     _state.updateRaw("QPIRI", _client->get.raw.qpiri);

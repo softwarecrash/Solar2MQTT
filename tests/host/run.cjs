@@ -2,12 +2,17 @@
 const { harness } = require('./support/native.cjs');
 const native = { groups: [] };
 
-const portable = ["pi-transport","powmr-pv2","pv-total","qpigs2","pv2-polling","ha-discovery","status-led"];
+const portable = ["pi-transport","pi-queries","powmr-pv2","pv-total","qpigs2","pv2-polling","ha-discovery","status-led"];
 const groups = [...portable, ...native.groups];
 
 async function runGroup(group) {
   if (group === 'status-led') return require('./run_status_led.cjs').runTests();
   if (group === 'ha-discovery') return require('./run_ha_discovery.cjs').runTests();
+  if (group === 'pi-queries') {
+    const script = require.resolve('./run_pi_queries.cjs');
+    delete require.cache[script];
+    return require(script);
+  }
   if (native.groups.includes(group)) return native.runGroup(group);
   if (group === 'pv2-polling') return require('./run_pv2_polling.cjs').runTests();
   if (group === 'qpigs2') return require('./run_qpigs2.cjs').runTests();

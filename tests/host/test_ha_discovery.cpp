@@ -7,7 +7,9 @@ uint32_t testNow = 10000;
 FakeEsp ESP;
 struct SettingsMock {
     bool enabled = false;
+    bool json = false;
     bool mqttHAEnabled() const { return enabled; }
+    bool mqttJson() const { return json; }
     const char *mqttUser() const { return ""; }
     const char *mqttPassword() const { return ""; }
     const char *mqttTriggerPath() const { return ""; }
@@ -18,6 +20,8 @@ struct { SettingsMock &get = settings; } _settings;
 struct { uint64_t getEfuseMac() const { return 123; } } testEsp;
 void writeLog(const char *, ...) {}
 String getHaDeviceId() { return "test-device"; }
+void populateDeviceInfo(JsonDocument &, JsonDocument &) {}
+void populateEqualizationDeviceInfo(JsonDocument &, JsonDocument &) {}
 struct PubSubClient {
     struct Message { String topic, payload; bool retained; };
     bool online = false;
@@ -52,14 +56,22 @@ struct EnergyBacklog {
 struct MqttHandler {
     PubSubClient _mqtt;
     State _state;
-    struct { void queueCommand(const String &) {} bool isConnected() const { return true; } } _inverterService;
+    struct {
+        void queueCommand(const String &) {}
+        bool isConnected() const { return true; }
+        bool hasCommandAnswer() const { return false; }
+        String consumeCommandAnswer() { return ""; }
+    } _inverterService;
     struct { bool getConnectionState() const { return true; } } _wifiManager;
     EnergyBacklog _energyBacklog;
+    uint32_t publishInterval = 0;
     unsigned long _lastAlivePublish = testNow;
     bool _configured = true, _lastConnected = false, _replayingEnergyBacklog = false;
     unsigned long _lastReconnectAttempt = 0, _lastStatePublish = 0;
     unsigned long _delayedHaDiscoveryAt = 0, _haDiscoverySweepStartedMs = 0;
     bool _pendingHaDiscovery = false, _forceHaDiscovery = false;
+    bool _powMrPiBusDiscoveryDeferred = false;
+    bool _powMrPiBusAvailabilityDiscovery[2] = {};
     bool _pendingDelayedHaDiscovery = false, _pendingLegacyDs18Cleanup = false;
     bool _pendingFullPublish = false, _haDiscoverySweepActive = false;
     bool _haDiscoverySweepPowMr = false;
@@ -69,23 +81,25 @@ struct MqttHandler {
     void loop();
     void triggerHaDiscovery();
     void publishHaDiscovery(bool);
+    bool hasHaDiscoveryTopic(const String &) const;
     void handleMessage(char *, uint8_t *, unsigned int);
     void startHaDiscoverySweep();
     void stopHaDiscoverySweep();
-    bool usesImmediateStatePublishing() const { return true; }
+    bool usesImmediateStatePublishing() const { return statePublishIntervalMs() == 0; }
     String baseTopic() const { return "solar/test"; }
     void setupSubscriptions() {}
     void publishAlive() { _mqtt.publish("solar/test/Alive", "true", true); }
     void triggerFullStatePublish() { _pendingFullPublish = true; }
-    uint32_t statePublishIntervalMs() const { return 0; }
-    void publishState() { _mqtt.publish("solar/test/LiveData/Voltage", "230", true); }
-    void publishHaSection(JsonDocument &, const char *section, JsonObjectConst,
+    uint32_t statePublishIntervalMs() const { return publishInterval; }
+    void publishPowMrPiBusAvailability(bool available);
+    void publishState();
+    void publishFlatState(JsonDocument &);
+    void publishObjectSection(const char *, JsonObjectConst);
+    void publishJsonState(JsonDocument &) {}
+    void publishRawState(JsonObjectConst) {}
+    void publishHaSection(JsonDocument &, const char *section, JsonObjectConst values,
                           const HaEntityDescriptor *, size_t,
-                          std::vector<String> &topics, bool) {
-        const String topic = String("homeassistant/sensor/test-device/") + section + "/config";
-        _mqtt.publish(topic.c_str(), "{\"name\":\"Test\"}", true);
-        topics.push_back(topic);
-    }
+                          std::vector<String> &topics, bool);
     void publishHaEspInternalTemperature(JsonDocument &, JsonObjectConst, std::vector<String> &, bool) {}
     void publishHaDs18b20(JsonDocument &, JsonObjectConst, std::vector<String> &, bool) {}
     void publishHaPowMrSettings(JsonDocument &, JsonObjectConst, std::vector<String> &, bool) {}
@@ -102,11 +116,265 @@ void assertSilent(const MqttHandler &handler) {
     assert(haMessages(handler, true) == 0);
     assert(haMessages(handler, false) == 0);
 }
+
+bool publishedDiscovery(const MqttHandler &handler, const String &topic, bool empty)
+{
+    for (const auto &message : handler._mqtt.messages)
+    {
+        if (message.topic == topic && message.retained && message.payload.isEmpty() == empty)
+            return true;
+    }
+    return false;
+}
+
+const PubSubClient::Message *lastRetainedMessage(const MqttHandler &handler, const String &topic)
+{
+    for (auto it = handler._mqtt.messages.rbegin(); it != handler._mqtt.messages.rend(); ++it)
+    {
+        if (it->topic == topic && it->retained)
+            return &*it;
+    }
+    return nullptr;
+}
+
+JsonDocument readSensorConfig(const MqttHandler &handler, const char *key)
+{
+    const String topic = buildDiscoveryTopic(getHaDeviceId(), "sensor", key);
+    const auto *message = lastRetainedMessage(handler, topic);
+    assert(message && !message->payload.isEmpty());
+    JsonDocument config;
+    assert(!deserializeJson(config, message->payload.c_str()));
+    return config;
+}
+
+void assertBusConfig(const MqttHandler &handler, const char *key, const char *unit, bool autoMode = true)
+{
+    const JsonDocument config = readSensorConfig(handler, key);
+    assert(config["state_topic"] == (String("solar/test/LiveData/") + key).c_str());
+    assert(config["unique_id"] == (String("test-device.LiveData.") + key).c_str());
+    assert(config["unit_of_measurement"] == unit);
+    if (!autoMode)
+    {
+        assert(config["availability"].isNull());
+        assert(config["availability_topic"] == "solar/test/Alive");
+        return;
+    }
+
+    assert(config["availability_topic"].isNull() && config["availability_mode"] == "all");
+    const JsonArrayConst availability = config["availability"].as<JsonArrayConst>();
+    assert(availability.size() == 2);
+    assert(availability[0]["topic"] == "solar/test/Alive");
+    assert(availability[1]["topic"] == "solar/test/Availability/PowMrPiBus");
+    for (JsonObjectConst source : availability)
+    {
+        assert(source["payload_available"] == "true");
+        assert(source["payload_not_available"] == "false");
+    }
+}
+
+void powMrBusDiscovery()
+{
+    MqttHandler handler;
+    settings.enabled = true;
+    auto status = handler._state.doc["Status"].to<JsonObject>();
+    status["protocol"] = "MODBUS_POWMR";
+    status["powMrPiBus"] = "pending";
+    const String voltage = buildDiscoveryTopic(getHaDeviceId(), "sensor", DESCR_Inverter_Bus_Voltage);
+    const String temperature = buildDiscoveryTopic(getHaDeviceId(), "sensor", DESCR_Inverter_Bus_Temperature);
+    handler._haDiscoveryTopics = {voltage, temperature};
+    handler.publishHaDiscovery(true);
+    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
+    assert(handler.hasHaDiscoveryTopic(voltage) && handler.hasHaDiscoveryTopic(temperature));
+    assert(publishedDiscovery(handler, buildDiscoveryTopic(getHaDeviceId(), "sensor", DESCR_Battery_Load), true));
+
+    status["powMrPiBus"] = "supported";
+    auto live = handler._state.doc["LiveData"].to<JsonObject>();
+    live[DESCR_Inverter_Bus_Voltage] = 422;
+    live[DESCR_Inverter_Bus_Temperature] = 49;
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(true);
+    assertBusConfig(handler, DESCR_Inverter_Bus_Voltage, "V");
+    assertBusConfig(handler, DESCR_Inverter_Bus_Temperature, HA_UNIT_CELSIUS);
+    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
+
+    live.clear();
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(true);
+    assert(handler.hasHaDiscoveryTopic(voltage) && handler.hasHaDiscoveryTopic(temperature));
+    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
+
+    // A broker may lose its retained configs while the ESP still remembers them.
+    // Both forced discovery passes can finish before the next valid PI reply.
+    testNow += 10000;
+    handler.publishHaDiscovery(true);
+    handler._mqtt.messages.clear();
+    live[DESCR_Inverter_Bus_Voltage] = 422;
+    live[DESCR_Inverter_Bus_Temperature] = 49;
+    handler.publishHaDiscovery(false);
+    assertBusConfig(handler, DESCR_Inverter_Bus_Voltage, "V");
+    assertBusConfig(handler, DESCR_Inverter_Bus_Temperature, HA_UNIT_CELSIUS);
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(false);
+    assert(haMessages(handler, false) == 0);
+
+    live.clear();
+    status["powMrPiBus"] = "unsupported";
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(false);
+    assert(handler._mqtt.messages.empty());
+    handler.publishHaDiscovery(true);
+    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
+    assert(handler.hasHaDiscoveryTopic(voltage) && handler.hasHaDiscoveryTopic(temperature));
+
+    status["protocol"] = "NoD";
+    status.remove("powMrPiBus");
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(true);
+    assert(!publishedDiscovery(handler, voltage, true) && !publishedDiscovery(handler, temperature, true));
+    assert(handler.hasHaDiscoveryTopic(voltage) && handler.hasHaDiscoveryTopic(temperature));
+
+    // Explicit Modbus-only selection follows the existing discovery cleanup.
+    status["protocol"] = "MODBUS_POWMR";
+    handler._mqtt.messages.clear();
+    handler.publishHaDiscovery(true);
+    assert(publishedDiscovery(handler, voltage, true) && publishedDiscovery(handler, temperature, true));
+    assert(!handler.hasHaDiscoveryTopic(voltage) && !handler.hasHaDiscoveryTopic(temperature));
+}
+
+String displayedBusReading(const MqttHandler &handler, const char *key)
+{
+    const JsonDocument config = readSensorConfig(handler, key);
+    assert(config["availability_mode"] == "all");
+    for (JsonObjectConst source : config["availability"].as<JsonArrayConst>())
+    {
+        const auto *availability = lastRetainedMessage(handler, source["topic"].as<const char *>());
+        if (!availability || availability->payload != source["payload_available"].as<const char *>())
+            return "unavailable";
+    }
+    const auto *state = lastRetainedMessage(handler, config["state_topic"].as<const char *>());
+    assert(state);
+    return state->payload;
+}
+
+void powMrBusAvailability()
+{
+    MqttHandler handler;
+    settings.enabled = true;
+    settings.json = true; // Home Assistant still receives flat topics in JSON mode.
+    JsonObject status = handler._state.doc["Status"].to<JsonObject>();
+    status["protocol"] = "MODBUS_POWMR";
+    status["powMrPiBus"] = "supported";
+    JsonObject live = handler._state.doc["LiveData"].to<JsonObject>();
+    live[DESCR_Inverter_Bus_Voltage] = 422;
+    live[DESCR_Inverter_Bus_Temperature] = 49;
+    live[DESCR_AC_Out_Watt] = 750;
+    handler.loop();
+
+    const String piAvailabilityTopic = "solar/test/Availability/PowMrPiBus";
+    const String voltageStateTopic = String("solar/test/LiveData/") + DESCR_Inverter_Bus_Voltage;
+    const String temperatureStateTopic = String("solar/test/LiveData/") + DESCR_Inverter_Bus_Temperature;
+    assertBusConfig(handler, DESCR_Inverter_Bus_Voltage, "V");
+    assertBusConfig(handler, DESCR_Inverter_Bus_Temperature, HA_UNIT_CELSIUS);
+    assert(readSensorConfig(handler, DESCR_AC_Out_Watt)["availability_topic"] == "solar/test/Alive");
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Voltage) == "422");
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Temperature) == "49");
+
+    live.remove(DESCR_Inverter_Bus_Voltage);
+    live.remove(DESCR_Inverter_Bus_Temperature);
+    live[DESCR_AC_Out_Watt] = 775;
+    handler.triggerFullStatePublish();
+    handler.loop();
+    assert(lastRetainedMessage(handler, piAvailabilityTopic)->payload == "false");
+    assert(lastRetainedMessage(handler, "solar/test/Alive")->payload == "true");
+    assert(lastRetainedMessage(handler, String("solar/test/LiveData/") + DESCR_AC_Out_Watt)->payload == "775");
+    assert(lastRetainedMessage(handler, voltageStateTopic)->payload == "422");
+    assert(lastRetainedMessage(handler, temperatureStateTopic)->payload == "49");
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Voltage) == "unavailable");
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Temperature) == "unavailable");
+
+    // The broker can still have the configs and last values after the ESP reboots.
+    MqttHandler restarted;
+    restarted._mqtt.messages = handler._mqtt.messages;
+    restarted._state.doc.set(handler._state.doc);
+    auto restartedStatus = restarted._state.doc["Status"].as<JsonObject>();
+    restartedStatus["protocol"] = "NoD";
+    restartedStatus.remove("powMrPiBus");
+    restarted._mqtt.publish(piAvailabilityTopic.c_str(), "true", true); // Last state before power loss.
+    restarted.loop();
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Voltage) == "unavailable");
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Temperature) == "unavailable");
+
+    restartedStatus["protocol"] = "MODBUS_POWMR";
+    restarted._state.doc["Status"]["powMrPiBus"] = "unsupported";
+    restarted.triggerHaDiscovery();
+    restarted.loop();
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Voltage) == "unavailable");
+    assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Temperature) == "unavailable");
+    assert(lastRetainedMessage(restarted, voltageStateTopic)->payload == "422");
+    assert(lastRetainedMessage(restarted, temperatureStateTopic)->payload == "49");
+
+    // Reconnect during an outage with periodic publishing enabled. Mask stale
+    // availability before announcing the ESP, even before the next state publish.
+    handler.publishInterval = 60000;
+    handler._mqtt.online = false;
+    const size_t reconnectStart = handler._mqtt.messages.size();
+    testNow += 6000;
+    assert(handler.ensureConnected());
+    const auto *reconnectAvailability = lastRetainedMessage(handler, piAvailabilityTopic);
+    assert(reconnectAvailability && reconnectAvailability >= handler._mqtt.messages.data() + reconnectStart);
+    assert(reconnectAvailability < lastRetainedMessage(handler, "solar/test/Alive"));
+    assert(reconnectAvailability->payload == "false");
+    handler.loop();
+
+    handler.publishInterval = 0;
+    live[DESCR_Inverter_Bus_Voltage] = 431;
+    handler.triggerFullStatePublish();
+    handler.loop();
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Voltage) == "unavailable");
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Temperature) == "unavailable");
+
+    live[DESCR_Inverter_Bus_Temperature] = 0; // Zero is a valid measurement.
+    handler.triggerFullStatePublish();
+    handler.loop();
+    const auto *recovered = lastRetainedMessage(handler, piAvailabilityTopic);
+    assert(recovered && recovered->payload == "true");
+    assert(lastRetainedMessage(handler, voltageStateTopic) < recovered);
+    assert(lastRetainedMessage(handler, temperatureStateTopic) < recovered);
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Voltage) == "431");
+    assert(displayedBusReading(handler, DESCR_Inverter_Bus_Temperature) == "0");
+
+    // Switching modes also refreshes already cached configs without a broker reconnect.
+    status["protocol"] = "MODBUS_POWMR_PI";
+    status.remove("powMrPiBus");
+    handler._mqtt.messages.clear();
+    handler.triggerFullStatePublish();
+    handler.loop();
+    assert(!lastRetainedMessage(handler, piAvailabilityTopic));
+    assertBusConfig(handler, DESCR_Inverter_Bus_Voltage, "V", false);
+    assertBusConfig(handler, DESCR_Inverter_Bus_Temperature, HA_UNIT_CELSIUS, false);
+    status["protocol"] = "MODBUS_POWMR";
+    status["powMrPiBus"] = "supported";
+    handler._mqtt.messages.clear();
+    handler.triggerFullStatePublish();
+    handler.loop();
+    assertBusConfig(handler, DESCR_Inverter_Bus_Voltage, "V");
+    assertBusConfig(handler, DESCR_Inverter_Bus_Temperature, HA_UNIT_CELSIUS);
+
+    settings.enabled = false;
+    settings.json = false;
+    handler._mqtt.messages.clear();
+    handler.triggerFullStatePublish();
+    handler.loop();
+    assert(!lastRetainedMessage(handler, piAvailabilityTopic));
+    assert(lastRetainedMessage(handler, voltageStateTopic)->payload == "431");
+}
+
 int main() {
     MqttHandler handler;
     handler._state.doc["Status"]["protocol"] = "MODBUS_POWMR";
     handler._state.doc["DeviceData"]["Uncatalogued_Debug"] = 1;
     handler._state.doc["LiveData"]["Uncatalogued_Live"] = 1;
+    handler._state.doc["LiveData"][DESCR_Battery_Voltage] = 50;
     // Disabled from first connection: no configs, no empty retained cleanup.
     assert(handler.ensureConnected());
     assert(handler._mqtt.messages.size() == 1); // Normal availability still works.
@@ -147,4 +415,8 @@ int main() {
     assert(handler.ensureConnected());
     assertSilent(handler);
     puts("HA discovery: disabled connect/reconnect, manual/queued publish and in-flight cleanup stay silent; enabled cleanup/configs pass.");
+    powMrBusDiscovery();
+    puts("HA discovery: PowMr bus configs survive failed AUTO probing and are re-sent after broker restart and PI recovery.");
+    powMrBusAvailability();
+    puts("HA availability: both PowMr AUTO PI sensors become unavailable during an outage, recover with fresh values, and preserve manual hybrid discovery.");
 }

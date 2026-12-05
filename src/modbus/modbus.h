@@ -56,11 +56,12 @@ public:
      */
     String requestData(String command);
     bool isDiagnosticBusy() const { return _powmrDumpRunning; }
-    bool consumePowMrLivePassCompleted()
+    enum class PowMrLivePass { None, NoData, WithData };
+    PowMrLivePass consumePowMrLivePass()
     {
-        const bool ready = _powmrLivePassCompleted;
-        _powmrLivePassCompleted = false;
-        return ready;
+        const auto pass = _powmrLivePass;
+        _powmrLivePass = PowMrLivePass::None;
+        return pass;
     }
 
 private:
@@ -94,7 +95,8 @@ private:
     ModbusDevice *device = nullptr; 
     MODBUS_COM _mCom;
 
-    volatile bool _powmrLivePassCompleted = false;
+    bool _powmrLivePassHasData = false;
+    PowMrLivePass _powmrLivePass = PowMrLivePass::None;
     volatile bool _powmrDumpRunning = false;
     volatile bool _powmrDumpReady = false;
     volatile uint16_t _powmrDumpCurrentRegister = 0;

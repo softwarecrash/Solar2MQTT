@@ -5,25 +5,34 @@ function runTests() {
   const h = harness('ha-discovery');
   try {
     require('./ota_support/mocks.cjs')(h);
-    // The production reconnect, dispatch and callback paths run against a
-    // recording MQTT transport. Only entity serialization is substituted.
+    // Discovery and sensor serialization run against a recording MQTT transport.
     const source = h.read('src/core/MqttHandler.cpp');
     const signatures = [
-      'const HaEntityDescriptor *findDescriptor(', 'bool containsTopic(',
+      'constexpr const char *kPowMrPiBusKeys[]', 'constexpr char kPowMrPiBusAvailabilitySuffix[]',
+      'const HaEntityDescriptor *findDescriptor(', 'bool containsTopic(', 'void appendTopicIfMissing(',
       'bool isPowMrProtocolName(', 'bool isPowMrPiHybridProtocolName(',
-      'bool isPowMrWritableSettingKey(', 'String buildDiscoveryTopic(',
+      'const char *getPowMrPiBusStatus(', 'bool hasPowMrPiBusValues(', 'int findPowMrPiBusKey(',
+      'bool isPowMrWritableSettingKey(', 'bool isPowMrParallelOnlyKey(',
+      'bool stringEqualsAny(', 'bool isPowMrEqualizationKey(', 'bool isDiscoverableValue(',
+      'String buildDiscoveryTopic(', 'String buildUniqueId(',
       'void purgeHaDiscoveryKey(', 'void purgeHaDiscoveryComponent(',
+      'void publishJsonValue(',
       'bool MqttHandler::ensureConnected()', 'void MqttHandler::triggerHaDiscovery()',
+      'void MqttHandler::publishState()', 'void MqttHandler::publishFlatState(',
+      'void MqttHandler::publishObjectSection(', 'void MqttHandler::publishPowMrPiBusAvailability(',
       'void MqttHandler::publishHaDiscovery(bool force)',
+      'void MqttHandler::publishHaSection(',
+      'bool MqttHandler::hasHaDiscoveryTopic(',
       'void MqttHandler::loop()',
       'void MqttHandler::handleMessage(', 'void MqttHandler::startHaDiscoverySweep()',
       'void MqttHandler::stopHaDiscoverySweep()'
     ];
     h.write('ha_production.h', signatures.map(signature => {
       const start = source.indexOf(signature);
-      const end = source.indexOf('\n}', start);
+      const terminator = signature.startsWith('constexpr ') ? ';' : '\n}';
+      const end = source.indexOf(terminator, start);
       if (start < 0 || end < 0) throw Error('Missing production function: ' + signature);
-      return source.slice(start, end + 2);
+      return source.slice(start, end + terminator.length);
     }).join('\n\n'));
     h.run(h.compile('tests/host/test_ha_discovery.cpp'), []);
   } finally { h.cleanup(); }
