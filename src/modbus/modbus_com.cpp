@@ -96,6 +96,8 @@ const char *MODBUS_COM::getModbusResultText(uint8_t result) const
         return "Response Timed Out";
     case _mb.ku8MBInvalidCRC:
         return "Invalid CRC";
+    case ModbusMaster::ku8MBInvalidResponseLength:
+        return "Invalid Response Length";
     default:
         // Some inverter firmwares return the exception byte with bit 7 set.
         switch (result & 0x7F)
@@ -194,7 +196,7 @@ bool MODBUS_COM::readHoldingBlockOnce(uint16_t startRegister, uint16_t registerC
     }
     const uint16_t savedTimeout = getResponseTimeout();
     setResponseTimeout(timeoutMs);
-    const uint8_t result = _mb.readHoldingRegisters(startRegister, registerCount);
+    const uint8_t result = _mb.readHoldingRegisters(startRegister, registerCount, true);
     setResponseTimeout(savedTimeout);
     if (resultOut != nullptr) *resultOut = result;
     if (!logModbusResult(result, startRegister, registerCount))

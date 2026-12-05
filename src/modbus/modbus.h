@@ -75,6 +75,7 @@ private:
     byte qexCounter = 0;
 
     void prepareRegisters();
+    void restartStaticRead();
     void stabilizeSerial();
     static void powmrDumpTask(void *param);
     void runPowmrDump();
@@ -93,6 +94,7 @@ private:
     int _txPin;
     ModbusDevice *device = nullptr; 
     MODBUS_COM _mCom;
+    bool _retrySmgRegisterProfile = false;
 
     volatile bool _powmrLivePassCompleted = false;
     volatile bool _powmrDumpRunning = false;
