@@ -1,5 +1,6 @@
 #include "core/MqttHandler.h"
 
+#include <algorithm>
 #include <ArduinoJson.h>
 #include <initializer_list>
 #include <WiFi.h>
@@ -15,6 +16,12 @@ extern Settings _settings;
 
 namespace
 {
+constexpr const char *kPowMrPiBusKeys[] = {
+    DESCR_Inverter_Bus_Voltage,
+    DESCR_Inverter_Bus_Temperature,
+};
+constexpr char kPowMrPiBusAvailabilitySuffix[] = "/Availability/PowMrPiBus";
+
 const HaEntityDescriptor *findDescriptor(const char *name,
                                          const HaEntityDescriptor *descriptors,
                                          size_t descriptorCount)
@@ -59,6 +66,35 @@ bool isPowMrProtocolName(const char *protocol)
 bool isPowMrPiHybridProtocolName(const char *protocol)
 {
     return protocol != nullptr && strcmp(protocol, "MODBUS_POWMR_PI") == 0;
+}
+
+const char *getPowMrPiBusStatus(const JsonDocument &snapshot)
+{
+    const JsonObjectConst status = snapshot["Status"].as<JsonObjectConst>();
+    const char *protocol = status["protocol"] | "";
+    if (strcmp(protocol, "NoD") == 0)
+    {
+        // Keep retained bus sensors offline while inverter detection is pending.
+        return "pending";
+    }
+    return strcmp(protocol, "MODBUS_POWMR") == 0 ? status["powMrPiBus"].as<const char *>() : nullptr;
+}
+
+bool hasPowMrPiBusValues(JsonObjectConst liveValues)
+{
+    return liveValues[kPowMrPiBusKeys[0]].is<double>() && liveValues[kPowMrPiBusKeys[1]].is<double>();
+}
+
+int findPowMrPiBusKey(const char *key)
+{
+    for (int i = 0; i < static_cast<int>(sizeof(kPowMrPiBusKeys) / sizeof(kPowMrPiBusKeys[0])); ++i)
+    {
+        if (strcmp(key, kPowMrPiBusKeys[i]) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
 }
 
 
@@ -822,7 +858,6 @@ bool MqttHandler::ensureConnected()
     }
 
     setupSubscriptions();
-    publishAlive();
     if (_settings.get.mqttHAEnabled())
     {
         startHaDiscoverySweep();
@@ -923,6 +958,13 @@ bool MqttHandler::ensureConnected()
             JsonDocument snapshot;
             _state.snapshotTo(snapshot);
             const String deviceId = getHaDeviceId();
+            const JsonObjectConst liveValues = snapshot["LiveData"].as<JsonObjectConst>();
+            if (const char *busStatus = getPowMrPiBusStatus(snapshot);
+                busStatus != nullptr && (strcmp(busStatus, "supported") != 0 || !hasPowMrPiBusValues(liveValues)))
+            {
+                // Override any retained PI availability before bringing the ESP back online.
+                publishPowMrPiBusAvailability(false);
+            }
 
             for (JsonPairConst entry : snapshot["DeviceData"].as<JsonObjectConst>())
             {
@@ -939,7 +981,7 @@ bool MqttHandler::ensureConnected()
                 }
             }
 
-            for (JsonPairConst entry : snapshot["LiveData"].as<JsonObjectConst>())
+            for (JsonPairConst entry : liveValues)
             {
                 const char *key = entry.key().c_str();
                 if (strncmp(key, "DS18B20_", 8) == 0)
@@ -956,6 +998,7 @@ bool MqttHandler::ensureConnected()
         }
 
     }
+    publishAlive();
 
     if (_pendingLegacyDs18Cleanup)
     {
@@ -999,6 +1042,12 @@ void MqttHandler::publishAlive()
     _mqtt.publish(ipTopic.c_str(), ip.c_str(), true);
 }
 
+void MqttHandler::publishPowMrPiBusAvailability(bool available)
+{
+    const String topic = baseTopic() + kPowMrPiBusAvailabilitySuffix;
+    _mqtt.publish(topic.c_str(), available ? "true" : "false", true);
+}
+
 void MqttHandler::publishState()
 {
     JsonDocument snapshot;
@@ -1022,7 +1071,13 @@ void MqttHandler::publishFlatState(JsonDocument &snapshot)
 {
     publishObjectSection("EspData", snapshot["EspData"].as<JsonObjectConst>());
     publishObjectSection("DeviceData", snapshot["DeviceData"].as<JsonObjectConst>());
-    publishObjectSection("LiveData", snapshot["LiveData"].as<JsonObjectConst>());
+    const JsonObjectConst liveValues = snapshot["LiveData"].as<JsonObjectConst>();
+    publishObjectSection("LiveData", liveValues);
+    if (const char *busStatus = getPowMrPiBusStatus(snapshot); _settings.get.mqttHAEnabled() && busStatus != nullptr)
+    {
+        // On recovery both measurements must reach the broker before the sensors come online.
+        publishPowMrPiBusAvailability(strcmp(busStatus, "supported") == 0 && hasPowMrPiBusValues(liveValues));
+    }
     publishRawState(snapshot["RawData"].as<JsonObjectConst>());
 
     if (_inverterService.hasCommandAnswer())
@@ -1085,10 +1140,36 @@ void MqttHandler::publishHaDiscovery(bool force)
     JsonDocument snapshot;
     _state.snapshotTo(snapshot);
 
+    const char *protocol = snapshot["Status"]["protocol"] | "";
+    const bool powMrModbus = strcmp(protocol, "MODBUS_POWMR") == 0;
+    // Keep registered AUTO bus sensors while waiting for valid PI readings.
+    const bool keepBusSensors = getPowMrPiBusStatus(snapshot) != nullptr;
+
+    const JsonObjectConst liveValues = snapshot["LiveData"].as<JsonObjectConst>();
+    if (!keepBusSensors)
+    {
+        _powMrPiBusDiscoveryDeferred = false;
+    }
+    else if (_powMrPiBusDiscoveryDeferred && hasPowMrPiBusValues(liveValues))
+    {
+        // A reconnect refresh may have run before the readings returned. Forget
+        // the two cached topics so normal discovery sends their configs again.
+        const String deviceId = getHaDeviceId();
+        for (const char *key : kPowMrPiBusKeys)
+        {
+            const String topic = buildDiscoveryTopic(deviceId, "sensor", key);
+            const auto existing = std::find(_haDiscoveryTopics.begin(), _haDiscoveryTopics.end(), topic);
+            if (existing != _haDiscoveryTopics.end())
+            {
+                _haDiscoveryTopics.erase(existing);
+            }
+        }
+        _powMrPiBusDiscoveryDeferred = false;
+    }
+
     if (force)
     {
-        const char *protocol = snapshot["Status"]["protocol"] | "";
-        if (strcmp(protocol, "MODBUS_POWMR") == 0)
+        if (powMrModbus)
         {
             // Older PI30/QPIRI/QPIGS discovery entries can survive as
             // retained Home Assistant entities after the inverter switches
@@ -1109,8 +1190,6 @@ void MqttHandler::publishHaDiscovery(bool force)
                 DESCR_Data_Log_Pop_Up,
                 DESCR_Device_Status,
                 DESCR_EEPROM_Version,
-                DESCR_Inverter_Bus_Temperature,
-                DESCR_Inverter_Bus_Voltage,
                 DESCR_LCD_Backlight_Enabled,
                 DESCR_LCD_Reset_To_Default_Enabled,
                 DESCR_Machine_Type,
@@ -1139,6 +1218,14 @@ void MqttHandler::publishHaDiscovery(bool force)
             {
                 purgeHaDiscoveryComponent(_mqtt, deviceId, "sensor", key);
                 purgeHaDiscoveryComponent(_mqtt, deviceId, "binary_sensor", key);
+            }
+            if (!keepBusSensors)
+            {
+                for (const char *key : kPowMrPiBusKeys)
+                {
+                    purgeHaDiscoveryComponent(_mqtt, deviceId, "sensor", key);
+                    purgeHaDiscoveryComponent(_mqtt, deviceId, "binary_sensor", key);
+                }
             }
         }
         else if (isPowMrPiHybridProtocolName(protocol))
@@ -1173,7 +1260,7 @@ void MqttHandler::publishHaDiscovery(bool force)
                      force);
     publishHaSection(snapshot,
                      "LiveData",
-                     snapshot["LiveData"].as<JsonObjectConst>(),
+                     liveValues,
                      HA_LIVE_DESCRIPTORS,
                      sizeof(HA_LIVE_DESCRIPTORS) / sizeof(HaEntityDescriptor),
                      currentTopics,
@@ -1185,6 +1272,20 @@ void MqttHandler::publishHaDiscovery(bool force)
     if (!force)
     {
         return;
+    }
+
+    if (keepBusSensors)
+    {
+        const String deviceId = getHaDeviceId();
+        for (const char *key : kPowMrPiBusKeys)
+        {
+            const String topic = buildDiscoveryTopic(deviceId, "sensor", key);
+            if (hasHaDiscoveryTopic(topic) && !containsTopic(currentTopics, topic))
+            {
+                currentTopics.push_back(topic);
+                _powMrPiBusDiscoveryDeferred = true;
+            }
+        }
     }
 
     for (const String &topic : _haDiscoveryTopics)
@@ -1209,6 +1310,8 @@ void MqttHandler::publishHaSection(JsonDocument &snapshot,
     const String topicBase = baseTopic();
     const String deviceId = getHaDeviceId();
     const String availabilityTopic = topicBase + "/Alive";
+    const bool liveSection = strcmp(stateSection, "LiveData") == 0;
+    const bool useBusAvailability = liveSection && getPowMrPiBusStatus(snapshot) != nullptr;
 
     for (JsonPairConst entry : object)
     {
@@ -1242,7 +1345,7 @@ void MqttHandler::publishHaSection(JsonDocument &snapshot,
         // expose a misleading 0 Â°C entity in Home Assistant. On a forced
         // discovery pass also clear any retained discovery config left by an
         // older firmware so Home Assistant removes the stale entity.
-        if (strcmp(stateSection, "LiveData") == 0 &&
+        if (liveSection &&
             isPowMrPiHybridProtocolName(activeProtocol) &&
             strcmp(key, DESCR_Tracker_Temperature) == 0 &&
             value.as<double>() == 0.0)
@@ -1264,9 +1367,11 @@ void MqttHandler::publishHaSection(JsonDocument &snapshot,
         const bool binarySensor = value.is<bool>();
         const char *component = binarySensor ? "binary_sensor" : "sensor";
         const String topic = buildDiscoveryTopic(deviceId, component, key);
+        const int busKey = liveSection ? findPowMrPiBusKey(key) : -1;
+        const bool busAvailabilityChanged = busKey >= 0 && _powMrPiBusAvailabilityDiscovery[busKey] != useBusAvailability;
 
         appendTopicIfMissing(currentTopics, topic);
-        if (!force && hasHaDiscoveryTopic(topic))
+        if (!force && !busAvailabilityChanged && hasHaDiscoveryTopic(topic))
         {
             continue;
         }
@@ -1280,9 +1385,25 @@ void MqttHandler::publishHaSection(JsonDocument &snapshot,
             doc["default_entity_id"] = descriptor->defaultEntityId;
         }
         doc["state_topic"] = topicBase + "/" + stateSection + "/" + key;
-        doc["availability_topic"] = availabilityTopic;
-        doc["payload_available"] = "true";
-        doc["payload_not_available"] = "false";
+        if (busKey >= 0 && useBusAvailability)
+        {
+            doc["availability_mode"] = "all";
+            JsonArray availability = doc["availability"].to<JsonArray>();
+            const String sourceTopics[] = {availabilityTopic, topicBase + kPowMrPiBusAvailabilitySuffix};
+            for (const String &sourceTopic : sourceTopics)
+            {
+                JsonObject source = availability.add<JsonObject>();
+                source["topic"] = sourceTopic;
+                source["payload_available"] = "true";
+                source["payload_not_available"] = "false";
+            }
+        }
+        else
+        {
+            doc["availability_topic"] = availabilityTopic;
+            doc["payload_available"] = "true";
+            doc["payload_not_available"] = "false";
+        }
         doc["unique_id"] = buildUniqueId(deviceId, stateSection, key);
         doc["force_update"] = true;
         doc["qos"] = 1;
@@ -1320,7 +1441,11 @@ void MqttHandler::publishHaSection(JsonDocument &snapshot,
         String payload;
         serializeJson(doc, payload);
 
-        _mqtt.publish(topic.c_str(), payload.c_str(), true);
+        const bool published = _mqtt.publish(topic.c_str(), payload.c_str(), true);
+        if (busKey >= 0 && published)
+        {
+            _powMrPiBusAvailabilityDiscovery[busKey] = useBusAvailability;
+        }
         appendTopicIfMissing(_haDiscoveryTopics, topic);
     }
 }

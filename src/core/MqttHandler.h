@@ -45,6 +45,8 @@ private:
     bool _pendingFullPublish;
     bool _pendingHaDiscovery;
     bool _forceHaDiscovery;
+    bool _powMrPiBusDiscoveryDeferred = false;
+    bool _powMrPiBusAvailabilityDiscovery[2] = {};
     bool _pendingLegacyDs18Cleanup;
     bool _configured;
     bool _lastConnected;
@@ -68,6 +70,7 @@ private:
     uint32_t statePublishIntervalMs() const;
     bool usesImmediateStatePublishing() const;
     void publishAlive();
+    void publishPowMrPiBusAvailability(bool available);
     void publishState();
     void publishFlatState(JsonDocument &snapshot);
     void publishJsonState(JsonDocument &snapshot);

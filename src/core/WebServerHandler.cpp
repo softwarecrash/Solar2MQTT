@@ -1158,6 +1158,11 @@ bool WebServerHandler::buildStatusJson(JsonDocument &doc)
     doc["hostName"] = _wifiManager.hostName();
     doc["networkType"] = networkType;
     doc["protocol"] = _inverterService.protocolName();
+    const JsonVariantConst busStatus = snapshot["Status"]["powMrPiBus"];
+    if (!busStatus.isNull())
+    {
+        doc["powMrPiBus"] = busStatus;
+    }
     doc["simulation"] = _inverterService.simulationEnabled();
     doc["simulationProtocol"] = _inverterService.simulationEnabled() ? "PI30" : "";
     doc["deviceName"] = snapshot["EspData"]["Device_name"];
