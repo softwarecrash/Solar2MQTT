@@ -53,7 +53,8 @@ JsonDocument device;
 JsonObject staticData, liveData;
 
 enum response_type_t { READ_FAIL, READ_OK };
-struct modbus_register_info_t {};
+struct modbus_register_t {};
+struct modbus_register_info_t { const modbus_register_t *registers = nullptr; };
 struct ModbusCom
 {
     response_type_t response = READ_FAIL;
@@ -63,10 +64,18 @@ struct ModbusCom
     response_type_t parseModbusToJson(modbus_register_info_t &) { ++reads; return response; }
     bool isAllRegistersRead(const modbus_register_info_t &) const { return passCompleted; }
 };
-struct PowMr
+struct ModbusDevice
 {
     protocol_type_t protocol = MODBUS_POWMR;
     protocol_type_t getProtocol() const { return protocol; }
+    const modbus_register_t *getStaticRegisters() const { return nullptr; }
+};
+struct SMG : ModbusDevice
+{
+    void selectRegisterProfile(ModbusCom &) { assert(false && "SMG profile selection in the PI test"); }
+};
+struct PowMr : ModbusDevice
+{
     void pollPv2(ModbusCom &, JsonObject) {}
 };
 struct MODBUS
@@ -79,14 +88,16 @@ struct MODBUS
     int connectionCounter = 0;
     bool requestStaticData = true;
     bool connection = false;
+    bool _retrySmgRegisterProfile = false;
     bool _powmrDumpRunning = false, _powmrLivePassHasData = false;
     PowMrLivePass _powmrLivePass = PowMrLivePass::None;
-    PowMr *device = nullptr;
+    ModbusDevice *device = nullptr;
     ModbusCom _mCom;
     modbus_register_info_t static_info, live_info;
     std::function<void()> requestCallback;
 
     void loop();
+    void restartStaticRead() { assert(false && "SMG static reload in the PI test"); }
     void stepPowmrHunt() {}
     void capturePowmrSocSample() {}
     String requestData(const String &) { return "MODBUS"; }

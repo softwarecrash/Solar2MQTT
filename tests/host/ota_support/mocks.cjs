@@ -27,6 +27,7 @@ public:
  std::string text;
  String()=default; String(const char *s):text(s?s:""){} String(const std::string &s):text(s){}
  String(char c):text(1,c){} String(unsigned long n):text(std::to_string(n)){} String(int n):text(std::to_string(n)){}
+ String(unsigned int n):text(std::to_string(n)){}
  const char *c_str() const{return text.c_str();} size_t length() const{return text.size();} bool isEmpty() const{return text.empty();}
  bool operator==(const char *s) const{return text==s;} bool operator!=(const char *s) const{return text!=s;}
  bool operator==(const String &s) const{return text==s.text;} bool operator!=(const String &s) const{return text!=s.text;}

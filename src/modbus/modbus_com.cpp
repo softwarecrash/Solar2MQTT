@@ -78,23 +78,23 @@ const char *MODBUS_COM::getModbusResultText(uint8_t result) const
 {
     switch (result)
     {
-    case _mb.ku8MBSuccess:
+    case ModbusMaster::ku8MBSuccess:
         return "OK";
-    case _mb.ku8MBIllegalFunction:
+    case ModbusMaster::ku8MBIllegalFunction:
         return "Illegal Function";
-    case _mb.ku8MBIllegalDataAddress:
+    case ModbusMaster::ku8MBIllegalDataAddress:
         return "Illegal Data Address";
-    case _mb.ku8MBIllegalDataValue:
+    case ModbusMaster::ku8MBIllegalDataValue:
         return "Illegal Data Value";
-    case _mb.ku8MBSlaveDeviceFailure:
+    case ModbusMaster::ku8MBSlaveDeviceFailure:
         return "Slave Device Failure";
-    case _mb.ku8MBInvalidSlaveID:
+    case ModbusMaster::ku8MBInvalidSlaveID:
         return "Invalid Slave ID";
-    case _mb.ku8MBInvalidFunction:
+    case ModbusMaster::ku8MBInvalidFunction:
         return "Invalid Function";
-    case _mb.ku8MBResponseTimedOut:
+    case ModbusMaster::ku8MBResponseTimedOut:
         return "Response Timed Out";
-    case _mb.ku8MBInvalidCRC:
+    case ModbusMaster::ku8MBInvalidCRC:
         return "Invalid CRC";
     case ModbusMaster::ku8MBInvalidResponseLength:
         return "Invalid Response Length";
