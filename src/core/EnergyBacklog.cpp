@@ -165,7 +165,7 @@ bool publishEnergyRecord(PubSubClient &client, const String &baseTopic, const En
         char payload[32];
         snprintf(payload, sizeof(payload), "%lld", static_cast<long long>(record.values[i]));
 
-        if (!client.publish(topic.c_str(), payload, true))
+        if (!client.publish(topic.c_str(), payload, false))
         {
             return false;
         }

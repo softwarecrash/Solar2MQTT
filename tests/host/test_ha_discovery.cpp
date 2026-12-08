@@ -93,6 +93,7 @@ struct MqttHandler {
     uint32_t statePublishIntervalMs() const { return publishInterval; }
     void publishPowMrPiBusAvailability(bool available);
     void publishState();
+    void publishSensorImmediate(uint8_t, float);
     void publishFlatState(JsonDocument &);
     void publishObjectSection(const char *, JsonObjectConst);
     void publishJsonState(JsonDocument &) {}
@@ -132,6 +133,16 @@ const PubSubClient::Message *lastRetainedMessage(const MqttHandler &handler, con
     for (auto it = handler._mqtt.messages.rbegin(); it != handler._mqtt.messages.rend(); ++it)
     {
         if (it->topic == topic && it->retained)
+            return &*it;
+    }
+    return nullptr;
+}
+
+const PubSubClient::Message *lastTelemetryMessage(const MqttHandler &handler, const String &topic)
+{
+    for (auto it = handler._mqtt.messages.rbegin(); it != handler._mqtt.messages.rend(); ++it)
+    {
+        if (it->topic == topic && !it->retained)
             return &*it;
     }
     return nullptr;
@@ -251,7 +262,7 @@ String displayedBusReading(const MqttHandler &handler, const char *key)
         if (!availability || availability->payload != source["payload_available"].as<const char *>())
             return "unavailable";
     }
-    const auto *state = lastRetainedMessage(handler, config["state_topic"].as<const char *>());
+    const auto *state = lastTelemetryMessage(handler, config["state_topic"].as<const char *>());
     assert(state);
     return state->payload;
 }
@@ -286,13 +297,13 @@ void powMrBusAvailability()
     handler.loop();
     assert(lastRetainedMessage(handler, piAvailabilityTopic)->payload == "false");
     assert(lastRetainedMessage(handler, "solar/test/Alive")->payload == "true");
-    assert(lastRetainedMessage(handler, String("solar/test/LiveData/") + DESCR_AC_Out_Watt)->payload == "775");
-    assert(lastRetainedMessage(handler, voltageStateTopic)->payload == "422");
-    assert(lastRetainedMessage(handler, temperatureStateTopic)->payload == "49");
+    assert(lastTelemetryMessage(handler, String("solar/test/LiveData/") + DESCR_AC_Out_Watt)->payload == "775");
+    assert(lastTelemetryMessage(handler, voltageStateTopic)->payload == "422");
+    assert(lastTelemetryMessage(handler, temperatureStateTopic)->payload == "49");
     assert(displayedBusReading(handler, DESCR_Inverter_Bus_Voltage) == "unavailable");
     assert(displayedBusReading(handler, DESCR_Inverter_Bus_Temperature) == "unavailable");
 
-    // The broker can still have the configs and last values after the ESP reboots.
+    // Home Assistant keeps the configs and its last received values after the ESP reboots.
     MqttHandler restarted;
     restarted._mqtt.messages = handler._mqtt.messages;
     restarted._state.doc.set(handler._state.doc);
@@ -310,8 +321,8 @@ void powMrBusAvailability()
     restarted.loop();
     assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Voltage) == "unavailable");
     assert(displayedBusReading(restarted, DESCR_Inverter_Bus_Temperature) == "unavailable");
-    assert(lastRetainedMessage(restarted, voltageStateTopic)->payload == "422");
-    assert(lastRetainedMessage(restarted, temperatureStateTopic)->payload == "49");
+    assert(lastTelemetryMessage(restarted, voltageStateTopic)->payload == "422");
+    assert(lastTelemetryMessage(restarted, temperatureStateTopic)->payload == "49");
 
     // Reconnect during an outage with periodic publishing enabled. Mask stale
     // availability before announcing the ESP, even before the next state publish.
@@ -338,8 +349,8 @@ void powMrBusAvailability()
     handler.loop();
     const auto *recovered = lastRetainedMessage(handler, piAvailabilityTopic);
     assert(recovered && recovered->payload == "true");
-    assert(lastRetainedMessage(handler, voltageStateTopic) < recovered);
-    assert(lastRetainedMessage(handler, temperatureStateTopic) < recovered);
+    assert(lastTelemetryMessage(handler, voltageStateTopic) < recovered);
+    assert(lastTelemetryMessage(handler, temperatureStateTopic) < recovered);
     assert(displayedBusReading(handler, DESCR_Inverter_Bus_Voltage) == "431");
     assert(displayedBusReading(handler, DESCR_Inverter_Bus_Temperature) == "0");
 
@@ -366,10 +377,33 @@ void powMrBusAvailability()
     handler.triggerFullStatePublish();
     handler.loop();
     assert(!lastRetainedMessage(handler, piAvailabilityTopic));
-    assert(lastRetainedMessage(handler, voltageStateTopic)->payload == "431");
+    assert(lastTelemetryMessage(handler, voltageStateTopic)->payload == "431");
+}
+
+void telemetryIsNotRetained()
+{
+    MqttHandler handler;
+    settings.enabled = false;
+    handler._state.doc["EspData"]["Wifi_RSSI"] = -50;
+    handler._state.doc["DeviceData"][DESCR_Device_Model] = "Test inverter";
+    handler._state.doc["LiveData"][DESCR_AC_In_Voltage_L1] = 230;
+    handler._state.doc["LiveData"][DESCR_Battery_Voltage] = 52;
+    JsonDocument snapshot;
+    handler._state.snapshotTo(snapshot);
+    handler.publishFlatState(snapshot);
+    handler._mqtt.online = true;
+    handler.publishSensorImmediate(0, 21.5f);
+    assert(handler._mqtt.messages.size() == 5);
+    for (const auto &message : handler._mqtt.messages)
+    {
+        assert(!message.retained && !message.payload.isEmpty());
+    }
+    assert(lastTelemetryMessage(handler, "solar/test/LiveData/DS18B20_0"));
+    assert(!lastRetainedMessage(handler, "solar/test/LiveData/AC_In_Voltage_L1"));
 }
 
 int main() {
+    telemetryIsNotRetained();
     MqttHandler handler;
     handler._state.doc["Status"]["protocol"] = "MODBUS_POWMR";
     handler._state.doc["DeviceData"]["Uncatalogued_Debug"] = 1;

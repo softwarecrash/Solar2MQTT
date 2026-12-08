@@ -17,6 +17,7 @@ function runTests() {
       'String buildDiscoveryTopic(', 'String buildUniqueId(',
       'void purgeHaDiscoveryKey(', 'void purgeHaDiscoveryComponent(',
       'void publishJsonValue(',
+      'void MqttHandler::publishSensorImmediate(',
       'bool MqttHandler::ensureConnected()', 'void MqttHandler::triggerHaDiscovery()',
       'void MqttHandler::publishState()', 'void MqttHandler::publishFlatState(',
       'void MqttHandler::publishObjectSection(', 'void MqttHandler::publishPowMrPiBusAvailability(',

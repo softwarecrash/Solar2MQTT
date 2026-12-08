@@ -454,7 +454,7 @@ bool isPowMrEqualizationKey(const char *key)
     return stringEqualsAny(key, keys, sizeof(keys) / sizeof(keys[0]));
 }
 
-void publishJsonValue(PubSubClient &client, const String &topic, JsonVariantConst value, bool retained = true)
+void publishJsonValue(PubSubClient &client, const String &topic, JsonVariantConst value, bool retained = false)
 {
     String payload;
     if (value.is<bool>())
@@ -646,7 +646,7 @@ void MqttHandler::loop()
         if (replay == EnergyBacklog::ReplayResult::Complete)
         {
             // Historical counter states have been replayed. Publish the live
-            // snapshot immediately afterwards so retained topics finish on
+            // snapshot immediately afterwards so subscribers finish on
             // the current values.
             _pendingFullPublish = true;
         }
@@ -729,7 +729,7 @@ void MqttHandler::publishSensorImmediate(uint8_t index, float temperature)
     const String topic = baseTopic() + "/LiveData/DS18B20_" + String(static_cast<unsigned>(index));
     char payload[16];
     snprintf(payload, sizeof(payload), "%.2f", static_cast<double>(temperature));
-    _mqtt.publish(topic.c_str(), payload, true);
+    _mqtt.publish(topic.c_str(), payload, false);
 }
 
 void MqttHandler::flushPersistentEnergy()
@@ -1039,7 +1039,7 @@ void MqttHandler::publishAlive()
 
     const String ipTopic = baseTopic() + "/IP";
     const String ip = _wifiManager.ipAddress();
-    _mqtt.publish(ipTopic.c_str(), ip.c_str(), true);
+    _mqtt.publish(ipTopic.c_str(), ip.c_str(), false);
 }
 
 void MqttHandler::publishPowMrPiBusAvailability(bool available)
@@ -1101,7 +1101,7 @@ void MqttHandler::publishObjectSection(const char *sectionName, JsonObjectConst 
     for (JsonPairConst entry : object)
     {
         const String topic = baseTopic() + "/" + sectionName + "/" + entry.key().c_str();
-        publishJsonValue(_mqtt, topic, entry.value(), true);
+        publishJsonValue(_mqtt, topic, entry.value(), false);
     }
 }
 
