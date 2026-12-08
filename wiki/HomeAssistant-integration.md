@@ -40,6 +40,10 @@ State topics:
 - `<MQTT topic>/LiveData/<name>`
 - `<MQTT topic>/LiveData/DS18B20_<n>`
 
+Telemetry is published without MQTT retain, including individual EspData, DeviceData and LiveData values, DS18B20 updates, JSON snapshots and replayed energy counters. Home Assistant discovery configs and availability remain retained.
+
+Retained telemetry left by older firmware is not deleted automatically. Remove obsolete retained state topics manually in the MQTT broker; publishing new values without retain does not erase previously retained values.
+
 ## JSON mode
 
 JSON mode and Home Assistant discovery can be used together.

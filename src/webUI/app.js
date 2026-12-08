@@ -746,7 +746,10 @@ function renderStatus(data) {
     window.StatusBar.applyStatus(data);
   }
 
-  setText("deviceProtocol", data.protocol || "-");
+  const protocolLabel = data.protocol || "-";
+  setText("deviceProtocol", data.protocol === "MODBUS_POWMR" && data.powMrPiBus === "supported"
+    ? protocolLabel + " · PI bus values detected"
+    : protocolLabel);
   setText("deviceDetectedModel", getDeviceDetectedModel(data) || "-");
   setText("deviceFirmwareVersion", getDeviceFirmwareVersion(data) || "-");
   setText("deviceBuildVariant", data.buildVariant || data.build || "-");

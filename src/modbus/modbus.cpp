@@ -167,11 +167,16 @@ void MODBUS::loop()
     {
         cur_info_registers = &static_info;
     }
+    const bool powMrLivePass = cur_info_registers == &live_info && device->getProtocol() == MODBUS_POWMR;
     const response_type_t readResult = _mCom.parseModbusToJson(*cur_info_registers);
     switch (readResult)
     {
     case READ_OK:
         connectionCounter = 0;
+        if (powMrLivePass)
+        {
+            _powmrLivePassHasData = true;
+        }
         break;
     case READ_FAIL:
         connectionCounter++;
@@ -183,17 +188,17 @@ void MODBUS::loop()
     connection = connectionCounter < MAX_CONNECTION_ATTEMPTS;
     if (_mCom.isAllRegistersRead(*cur_info_registers))
     {
-        const bool completedLivePass = (cur_info_registers == &live_info);
         requestStaticData = false;
 
-        if (completedLivePass && device != nullptr && device->getProtocol() == MODBUS_POWMR)
+        if (powMrLivePass)
         {
             static_cast<PowMr *>(device)->pollPv2(_mCom, liveData);
             capturePowmrSocSample();
-            _powmrLivePassCompleted = true;
+            _powmrLivePass = _powmrLivePassHasData ? PowMrLivePass::WithData : PowMrLivePass::NoData;
+            _powmrLivePassHasData = false;
         }
 
-        if (requestCallback && !_powmrLivePassCompleted)
+        if (requestCallback && !powMrLivePass)
         {
             requestCallback();
         }

@@ -203,6 +203,7 @@ public:
     bool isBusy() const;
     void setDelayTime(unsigned long value) { delayTime = value; }
     void setForcedProtocol(protocol_type_t value) { forcedProtocol = value; }
+    const char *powMrPiBusStatus() const;
 
     /**
      * @brief
@@ -238,6 +239,10 @@ private:
     PowMrPiSupplementScheduler powMrPiSupplementScheduler;
     bool powMrPiFlagRefreshRequested = true;
     bool powMrPiEqualizationRefreshRequested = true;
+    enum class PowMrPiBusState { Pending, Unsupported, Supported };
+    PowMrPiBusState powMrPiBusState = PowMrPiBusState::Pending;
+    uint8_t powMrPiBusProbeFailures = 0;
+    uint32_t lastPowMrPiBusQueryAt = 0;
 
     long long int connectionCounter = 0;
 
@@ -279,6 +284,7 @@ private:
     void refineProtocol();
     bool requestUnsupportedPiStatic();
     bool requestUnsupportedPiDynamic();
+    void pollPowMrPiBus();
     bool pollPowMrPiSupplement();
     bool runPowMrPiSupplementCommand(const char *command);
     void backupPowMrNativeState(JsonDocument &staticBackup, JsonDocument &liveBackup) const;
@@ -292,7 +298,7 @@ private:
      * @brief Sends a complete packet with the specified command
      * @details calculates the checksum and sends the command over the specified serial connection
      */
-    String requestData(String command);
+    String requestData(String command, int txEnablePin = -1);
 
     /**
      * @brief accept a achar and get back the operation mode as string
