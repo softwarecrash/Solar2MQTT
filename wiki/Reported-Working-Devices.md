@@ -36,6 +36,7 @@ This page is generated automatically from public device reports submitted throug
 | JESUDOM CHINA | AXPERT VM IV 4,2KW | RS232 | PI30_PIP_GK | PI30 | VMIII-4000 | - | wemos_d1_mini32 | - | 1 |
 | MARSRIVA | MR-SPH 4200 / VMII-4200 | RS232 | PI30_PIP_GK | PI30 | VMII-4200 | - | wemos_d1_mini32 | ESP32-WROOM-32 + MAX3232 вихід MAX3232 RXD (дані з інвертора) → GPIO19 (UART RX) вхід MAX3232 TXD (дані до інвертора) → GPIO23 (UART TX) VCC → 3V3, GND → GND | 1 |
 | POWERMR | POW-HVM3.2H-24V-N | RS232 | PI30 | PI30 | VMII-NXPW5KW | - | esp32c3_supermini | In general, everything works. | 1 |
+| POWMR 3.2KW 24V | POW-HWM3.2H-24V-N | RS232 | MODBUS_POWMR | MODBUS_POWMR | PowMr HVM Modbus 4501 | - | wemos_d1_mini32 | Загалом працює, але не вистачає деяких параметрів v 2.0.5 | 1 |
 | POWMR | 10 | TTL | NOD | NOD | - | - | esp32c3_supermini | - | 1 |
 | POWMR | 6.2 | RS232 | PI30_MAX | PI30 | VMII-NXPW5KW | - | esp32c3_supermini | - | 1 |
 | POWMR | MPS-V PLUS 3.5KW | RS232 | PI30 | PI30 | VMII-NXPW5KW | - | sp32_s3_wroom_cam | Using an ESP32-S3-N16R8 WROOM CAM with an RS232-to-TTL module. I selected this module because it has an integrated microSD card slot, which I will use for data logging purposes. | 1 |
