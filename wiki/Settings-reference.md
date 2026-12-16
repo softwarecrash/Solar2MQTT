@@ -58,6 +58,7 @@ Password fields never display saved secrets. Leave a field blank to keep its pas
 | DS18B20 GPIO | OneWire pin used for external DS18B20 sensors. | Default depends on build target, range `-1..48` | Use `-1` to disable. Multiple DS18B20 sensors can share the same pin and are published as `DS18B20_1`, `DS18B20_2`, and so on. |
 | Status LED GPIO | GPIO used for the status LED output. | Default depends on build target, range `-1..48` | Use `-1` to disable the status LED. Blink meanings are documented on [Blink Codes](Blink-Codes). |
 | Status LED Brightness | PWM brightness for the status LED. | Default: `128`, range `0..255` | `0` keeps the LED dark even if a pin is configured. |
+| Factory reset by repeated restart | Allows six quick restarts or power cycles to erase settings. | Default: `on` | Stored permanently in NVS. Switch off and apply to disable this recovery mechanism and clear its counter, including across power interruptions. |
 
 ## Default GPIOs by build target
 

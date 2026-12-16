@@ -1,8 +1,11 @@
 #include "core/FactoryResetManager.h"
+#include "core/SettingsPrefs.h"
 
 #include <esp_system.h>
 #include <nvs.h>
 #include <nvs_flash.h>
+
+extern Settings _settings;
 
 namespace
 {
@@ -44,7 +47,15 @@ void FactoryResetManager::begin(uint32_t clearTimeoutMs, uint8_t pressesRequired
         return;
     }
 
-    handleBootResetCount();
+    if (_settings.get.factoryResetEnabled())
+    {
+        handleBootResetCount();
+    }
+    else
+    {
+        clearResetCounter();
+        s_counterClearedThisBoot = true;
+    }
     s_initialized = true;
 }
 
@@ -55,7 +66,8 @@ void FactoryResetManager::loop()
         return;
     }
 
-    if (!s_counterClearedThisBoot && s_clearAtMillis != 0 && millis() >= s_clearAtMillis)
+    if (!s_counterClearedThisBoot &&
+        (!_settings.get.factoryResetEnabled() || (s_clearAtMillis != 0 && millis() >= s_clearAtMillis)))
     {
         clearResetCounter();
         s_counterClearedThisBoot = true;
@@ -107,8 +119,12 @@ void FactoryResetManager::clearResetCounter()
         return;
     }
 
-    nvs_set_u8(handle, RESET_KEY_CNT, 0);
-    nvs_commit(handle);
+    uint8_t count = 0;
+    if (nvs_get_u8(handle, RESET_KEY_CNT, &count) == ESP_OK && count != 0)
+    {
+        nvs_set_u8(handle, RESET_KEY_CNT, 0);
+        nvs_commit(handle);
+    }
     nvs_close(handle);
 }
 

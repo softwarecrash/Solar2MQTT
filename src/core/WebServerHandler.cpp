@@ -440,6 +440,7 @@ void WebServerHandler::registerRoutes()
         device["statusLedPin"] = _settings.get.statusLedPin();
         device["statusLedBrightness"] = _settings.get.statusLedBrightness();
         device["pollIntervalMs"] = _settings.get.pollIntervalMs();
+        device["factoryResetEnabled"] = _settings.get.factoryResetEnabled();
 
         String json;
         serializeJson(doc, json);
@@ -791,6 +792,7 @@ void WebServerHandler::registerRoutes()
             else if (name == "statusLedPin") _settings.set.statusLedPin(value.toInt());
             else if (name == "statusLedBrightness") _settings.set.statusLedBrightness(static_cast<uint16_t>(value.toInt()));
             else if (name == "pollIntervalMs") _settings.set.pollIntervalMs(value.toInt());
+            else if (name == "factoryResetEnabled") _settings.set.factoryResetEnabled(value.toInt() != 0);
         }
 
         _settings.save();
