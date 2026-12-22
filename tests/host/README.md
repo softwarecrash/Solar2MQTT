@@ -14,8 +14,9 @@ Run `node tests/host/run.cjs modbus` to exercise the production Modbus poller
 and ModbusMaster with a simulated serial port and clock. The cases cover signed
 SMG battery current, the confirmed Aninerel profile and its identification retry,
 invalid and delayed replies, and recovery of PowMr PV2 readings and settings.
-The current cases include the reported discharge sample from Issue #42. Device
-replies and faults are simulated.
+The current cases include the reported discharge examples from PR #44 and an
+inferred `0xFFE4` (-2.8 A) case for Issue #49 on a generic SMG device. Device
+replies and faults are simulated. The raw capture for Issue #49 is still pending.
 
 ## Home Assistant discovery switch
 

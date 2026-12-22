@@ -177,18 +177,24 @@ void expectPriority(const char *expected) {
 }
 
 void testSmgCurrentAndPriorities() {
-    // Signed tenths of an amp, including the −7.0 A sample from Issue #42.
-    const std::pair<uint16_t, float> samples[] = {{0xFFBA, -7.0f}, {0xFFC8, -5.6f}, {56, 5.6f}, {0, 0.0f}};
+    // Signed tenths of an amp, including all three discharge examples from PR #44.
+    struct Sample {
+        uint16_t priorityCode;
+        uint16_t rawCurrent;
+        float current;
+    };
+    const Sample samples[] = {{0, 0xFFBA, -7.0f}, {1, 0xFFC8, -5.6f}, {2, 56, 5.6f},
+                              {3, 0, 0.0f}, {3, 0xFE86, -37.8f}};
     const char *priorities[] = {"Utility-PV-Battery", "PV-Utility-Battery", "PV-Battery-Utility", sub};
-    for (uint16_t code = 0; code < 4; ++code) {
+    for (const auto &sample : samples) {
         Poller poller;
-        poller.serial.registers[301] = code;
-        poller.serial.registers[232] = samples[code].first;
+        poller.serial.registers[301] = sample.priorityCode;
+        poller.serial.registers[232] = sample.rawCurrent;
         assert(poller.modbus.forceProtocol(MODBUS_SMG));
         poller.poll(145);
-        expectPriority(priorities[code]);
+        expectPriority(priorities[sample.priorityCode]);
         const auto current = liveData[DESCR_Battery_Load];
-        assert(!current.isNull() && std::fabs(current.as<float>() - samples[code].second) < 0.001f);
+        assert(!current.isNull() && std::fabs(current.as<float>() - sample.current) < 0.001f);
         assert(poller.modbus.connection && poller.serial.requestsAt(184) == 1);
     }
 
@@ -196,6 +202,30 @@ void testSmgCurrentAndPriorities() {
     assert(automatic.modbus.autoDetect() == MODBUS_SMG);
     automatic.poll(145);
     expectPriority(sub);
+}
+
+void testSmgIssue49() {
+    // Issue #49 reports -3273.99 A for Battery_Load and -2.8 A average current.
+    // Use inferred raw words and a synthetic nonmatching identity pending a device capture.
+    constexpr uint16_t rawCurrent = 0xFFE4;
+    constexpr float expectedCurrent = -2.8f;
+    Poller poller;
+    poller.serial.registers[171] = 0;
+    poller.serial.registers[643] = 6000;
+    poller.serial.registers[215] = 533;
+    poller.serial.registers[216] = rawCurrent;
+    poller.serial.registers[217] = 0xFF6B;
+    poller.serial.registers[232] = rawCurrent;
+    poller.serial.registers[301] = 3;
+
+    assert(poller.modbus.forceProtocol(MODBUS_SMG));
+    poller.poll(145);
+    assert(poller.modbus.connection);
+    assert(std::fabs(liveData[DESCR_Battery_Load].as<float>() - expectedCurrent) < 0.001f);
+    assert(std::fabs(liveData[DESCR_Battery_Average_Current].as<float>() - expectedCurrent) < 0.001f);
+    assert(liveData[DESCR_Battery_Average_Power].as<int>() == -149);
+    assert(std::fabs(liveData[DESCR_Battery_Voltage].as<float>() - 53.3f) < 0.001f);
+    expectPriority("Reserved");
 }
 
 void testSmgUnmatchedProfiles() {
@@ -344,6 +374,7 @@ void testPowMrPassStatus() {
 } // namespace
 
 int main() {
+    testSmgIssue49();
     testSmgCurrentAndPriorities();
     testSmgUnmatchedProfiles();
     testSmgIdentificationRetry();
