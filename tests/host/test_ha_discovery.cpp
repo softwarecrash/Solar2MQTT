@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <cassert>
+#include <limits>
 #include <vector>
 #include "solar/HaDiscoveryCatalog.h"
 
@@ -403,6 +404,10 @@ void telemetryIsNotRetained()
 }
 
 int main() {
+    assert(String(0u) == "0");
+    assert(String(255u) == "255");
+    const auto maxUnsigned = std::numeric_limits<unsigned int>::max();
+    assert(String(maxUnsigned).text == std::to_string(maxUnsigned));
     telemetryIsNotRetained();
     MqttHandler handler;
     handler._state.doc["Status"]["protocol"] = "MODBUS_POWMR";

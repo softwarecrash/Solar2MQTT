@@ -230,6 +230,7 @@ class ModbusMaster
     @ingroup constant
     */
     static const uint8_t ku8MBInvalidCRC                 = 0xE3;
+    static const uint8_t ku8MBInvalidResponseLength      = 0xE4;
 
     uint16_t getResponseBuffer(uint8_t Index);
     uint8_t getResponseSize(void);
@@ -252,7 +253,7 @@ class ModbusMaster
 
     uint8_t readCoils(uint16_t Addr, uint16_t Qty);
     uint8_t readDiscreteInputs(uint16_t Addr, uint16_t Qty);
-    uint8_t readHoldingRegisters(uint16_t Addr, uint16_t Qty);
+    uint8_t readHoldingRegisters(uint16_t Addr, uint16_t Qty, bool requireExactLength = false);
     uint8_t readInputRegisters(uint16_t Addr, uint16_t Qty);
     uint8_t writeSingleCoil(uint16_t Addr, uint8_t State);
     uint8_t writeSingleRegister(uint16_t Addr, uint16_t Value);
@@ -305,7 +306,7 @@ class ModbusMaster
     static const uint16_t ku16MBDefaultResponseTimeout   = 2000; ///< Modbus timeout [milliseconds]
 
     // master function that conducts Modbus transactions
-    uint8_t ModbusMasterTransaction(uint8_t u8MBFunction);
+    uint8_t ModbusMasterTransaction(uint8_t u8MBFunction, bool requireExactLength = false);
 
     // idle callback function; gets called during idle time between TX and RX
     void (*_idle)();

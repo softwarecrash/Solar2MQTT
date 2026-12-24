@@ -377,15 +377,20 @@ register.
 
 @param u16ReadAddress address of the first holding register (0x0000..0xFFFF)
 @param u16ReadQty quantity of holding registers to read (1..125, enforced by remote device)
+@param requireExactLength reject replies that do not contain exactly the requested words
 @return 0 on success; exception number on failure
 @ingroup register
 */
 uint8_t ModbusMaster::readHoldingRegisters(uint16_t u16ReadAddress,
-  uint16_t u16ReadQty)
+  uint16_t u16ReadQty, bool requireExactLength)
 {
+  if (requireExactLength && (u16ReadQty == 0 || u16ReadQty > ku8MaxBufferSize))
+  {
+    return ku8MBInvalidResponseLength;
+  }
   _u16ReadAddress = u16ReadAddress;
   _u16ReadQty = u16ReadQty;
-  return ModbusMasterTransaction(ku8MBReadHoldingRegisters);
+  return ModbusMasterTransaction(ku8MBReadHoldingRegisters, requireExactLength);
 }
 
 /**
@@ -608,7 +613,7 @@ Sequence:
 @param u8MBFunction Modbus function (0x01..0xFF)
 @return 0 on success; exception number on failure
 */
-uint8_t ModbusMaster::ModbusMasterTransaction(uint8_t u8MBFunction)
+uint8_t ModbusMaster::ModbusMasterTransaction(uint8_t u8MBFunction, bool requireExactLength)
 {
   uint8_t u8ModbusADU[256];
   uint8_t u8ModbusADUSize = 0;
@@ -820,6 +825,16 @@ uint8_t ModbusMaster::ModbusMasterTransaction(uint8_t u8MBFunction)
       if (bitRead(u8ModbusADU[1], 7))
       {
         u8MBStatus = u8ModbusADU[2];
+        if (requireExactLength && u8MBStatus == ku8MBSuccess)
+        {
+          u8MBStatus = ku8MBInvalidFunction;
+        }
+        break;
+      }
+
+      if (requireExactLength && u8ModbusADU[2] != 2 * _u16ReadQty)
+      {
+        u8MBStatus = ku8MBInvalidResponseLength;
         break;
       }
 
