@@ -229,7 +229,7 @@ bool MODBUS_COM::loadHoldingBlock(uint16_t startRegister, uint16_t registerCount
 
     for (uint8_t i = 0; i < MODBUS_RETRIES; i++)
     {
-        uint8_t result = _mb.readHoldingRegisters(startRegister, registerCount);
+        uint8_t result = _mb.readHoldingRegisters(startRegister, registerCount, true);
         bool is_received = logModbusResult(result, startRegister, registerCount);
         if (is_received)
         {
@@ -562,17 +562,38 @@ response_type_t MODBUS_COM::parseModbusToJson(modbus_register_info_t &register_i
         register_info.curr_register = 0;
         clearReadCache();
     }
-    while (register_info.curr_register < register_info.array_size)
+    if (register_info.curr_register >= register_info.array_size)
     {
-        bool ret_val = readModbusRegisterToJson(&register_info.registers[register_info.curr_register], register_info.variant);
-        if (ret_val || skip_reg_on_error)
-        {
-            register_info.curr_register++;
-        }
-
-        return ret_val ? READ_OK : READ_FAIL;
+        return READ_FAIL;
     }
-    return READ_FAIL;
+
+    const auto &first = register_info.registers[register_info.curr_register];
+    size_t end = register_info.curr_register + 1;
+    if (first.read_block_count > 0)
+    {
+        // One bus reply must be decoded in one pass, without per-value poll delays.
+        while (end < register_info.array_size &&
+               register_info.registers[end].read_block_start == first.read_block_start &&
+               register_info.registers[end].read_block_count == first.read_block_count)
+        {
+            ++end;
+        }
+        if (!loadHoldingBlock(first.read_block_start, first.read_block_count))
+        {
+            if (skip_reg_on_error) register_info.curr_register = end;
+            return READ_FAIL;
+        }
+    }
+
+    bool success = true;
+    do
+    {
+        const bool ok = readModbusRegisterToJson(&register_info.registers[register_info.curr_register], register_info.variant);
+        if (!ok && !skip_reg_on_error) return READ_FAIL;
+        success = success && ok;
+        ++register_info.curr_register;
+    } while (register_info.curr_register < end);
+    return success ? READ_OK : READ_FAIL;
 }
 
 bool MODBUS_COM::isAllRegistersRead(modbus_register_info_t &register_info)

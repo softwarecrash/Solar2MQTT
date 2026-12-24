@@ -2,11 +2,12 @@
 const { harness } = require('./support/native.cjs');
 const native = { groups: [] };
 
-const portable = ["pi-transport","pi-queries","modbus","powmr-pv2","pv-total","qpigs2","pv2-polling","ha-discovery","status-led"];
+const portable = ["pi-transport","pi-queries","powmr-pv2","pv-total","qpigs2","pv2-polling","ha-discovery","status-led","modbus-blocks","modbus"];
 const groups = [...portable, ...native.groups];
 
 async function runGroup(group) {
   if (group === 'modbus') return require('./modbus/run.cjs').runTests();
+  if (group === 'modbus-blocks') return require('./run_modbus_blocks.cjs').runTests();
   if (group === 'status-led') return require('./run_status_led.cjs').runTests();
   if (group === 'ha-discovery') return require('./run_ha_discovery.cjs').runTests();
   if (group === 'pi-queries') {

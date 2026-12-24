@@ -2,7 +2,22 @@
 
 Run `node tests/host/run.cjs all` with Node.js 24, a C++17 compiler in `CXX`, and ArduinoJson 7.4.3 in `ARDUINOJSON_INCLUDE`. Assertions are always enabled.
 
-Portable groups: `pi-transport`, `pi-queries`, `modbus`, `powmr-pv2`, `pv-total`, `qpigs2`, `pv2-polling`, `ha-discovery`, `status-led`.
+Use a current native GCC or Clang toolchain, not the ESP32 cross-compiler or
+PlatformIO's legacy MinGW GCC 5.1. The latter accepts `-std=c++17` but cannot
+compile the C++17 initializer syntax used by the production MQTT code.
+On Windows, set `CXX` to the full path of `clang++.exe` or `g++.exe` and add its
+`bin` directory to `PATH` so the test executables can load the compiler's runtime
+DLLs. The firmware compiler does not need to be changed.
+
+Portable groups: `pi-transport`, `pi-queries`, `powmr-pv2`, `pv-total`, `qpigs2`, `pv2-polling`, `ha-discovery`, `status-led`, `modbus-blocks`, `modbus`.
+
+`modbus` includes the serial-response regressions contributed in PR #46:
+confirmed Aninerel profile selection, generic/unidentified SMG fallback,
+one-time identification retry, malformed/short/delayed replies and PowMr recovery.
+
+`modbus-blocks` compiles the production Modbus parser and SMG tables to check
+signed battery current, SUB, complete-block updates, failed/short replies,
+retry behavior and unchanged single-register polling.
 
 The existing production code is compiled by each regression. UART, clock, HTTP, RTOS or flash adapters replace the host-unavailable interfaces only where needed. Fault cases are deliberately modified fixtures, not additional claimed hardware measurements.
 

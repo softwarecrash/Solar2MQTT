@@ -332,8 +332,8 @@ void testPowMrSettingsReload() {
     for (const bool acceptWrite : {false, true}) {
         Poller poller(5);
         assert(poller.modbus.forceProtocol(MODBUS_POWMR));
-        poller.poll(7);
-        assert(poller.modbus.static_info.curr_register == 7);
+        poller.poll();
+        assert(poller.modbus.static_info.curr_register == 11);
         assert(staticData[DESCR_Current_Max_Charging_Current].as<unsigned>() == 20);
         assert(poller.serial.requestsAt(4535) == 1);
 
@@ -343,13 +343,13 @@ void testPowMrSettingsReload() {
             assert(reply.startsWith("OK: Max charging current = 50"));
             assert(poller.serial.requestsAt(5022) == 1);
             assert(poller.modbus.requestStaticData && poller.modbus.static_info.curr_register == 0);
-            poller.poll(7);
+            poller.poll();
             assert(poller.serial.requestsAt(4535) == 2);
             assert(staticData[DESCR_Current_Max_Charging_Current].as<unsigned>() == 50);
         } else {
             assert(reply.startsWith("ERROR: Modbus write failed"));
             assert(poller.serial.requestsAt(5022) == MODBUS_RETRIES);
-            assert(poller.modbus.static_info.curr_register == 7);
+            assert(poller.modbus.static_info.curr_register == 11);
             assert(staticData[DESCR_Current_Max_Charging_Current].as<unsigned>() == 20);
         }
     }
@@ -359,8 +359,8 @@ void testPowMrPassStatus() {
     Poller poller(5);
     assert(poller.modbus.forceProtocol(MODBUS_POWMR));
     poller.modbus.requestStaticData = false;
-    const auto livePassLength = static_cast<unsigned>(poller.modbus.live_info.array_size);
-    assert(livePassLength > 1);
+    // Main, fault, charger configuration and temperature are four bus blocks.
+    constexpr unsigned livePassLength = 4;
     poller.poll(livePassLength - 1);
     assert(poller.modbus.consumePowMrLivePass() == MODBUS::PowMrLivePass::None);
     poller.poll();

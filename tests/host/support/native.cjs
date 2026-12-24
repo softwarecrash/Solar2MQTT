@@ -34,7 +34,7 @@ function harness(group, { root = path.resolve(__dirname, '../../..') } = {}) {
   const cleanup = () => {
     if (path.dirname(path.resolve(build)) !== tempRoot || !path.basename(build).startsWith(prefix))
       throw Error('Unexpected native build directory');
-    fs.rmSync(build, { recursive: true, force: true });
+    fs.rmSync(build, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   const compile = (test, sources = [], { mocked = true, esp32Abi = false, includeDirs = [] } = {}) => {
     const cxx = process.env.CXX || 'c++';
