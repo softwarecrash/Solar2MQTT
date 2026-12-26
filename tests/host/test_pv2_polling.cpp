@@ -95,10 +95,10 @@ class PI_Serial
     {
         struct
         {
-            String qall, qpigs, qpigs2, qpiri, qpi, qflag, qmod, qpiws;
+            String qall, qpigs, qpigs2, qpiri, qpi, qflag, qmod, qpiws, q1, qmn;
         } raw;
     } get;
-    String qallReply = "NAK", qpigsReply, qpigs2Reply = "NAK";
+    String qallReply = "NAK", qpigsReply, qpigs2Reply = "NAK", q1Reply;
     std::vector<std::string> commands;
     String requestData(const char *command)
     {
@@ -107,6 +107,8 @@ class PI_Serial
             return qallReply;
         if (std::strcmp(command, "QPIGS") == 0)
             return qpigsReply;
+        if (std::strcmp(command, "Q1") == 0)
+            return q1Reply;
         assert(std::strcmp(command, "QPIGS2") == 0);
         return qpigs2Reply;
     }
@@ -115,9 +117,11 @@ class PI_Serial
     char *getModeDesc(char mode);
     bool PIXX_QPIGS();
     bool PIXX_QPIGS2();
+    bool PIXX_Q1();
 };
 #include "PI_Serial/QPIGS.h"
 #include "PI_Serial/QPIGS2.h"
+#include "PI_Serial/Q1.h"
 #include "pi_qpigs_mode_generated.h"
 
 // Recorded replies already present in the repository's parser regressions.
@@ -207,6 +211,36 @@ static void cycle(protocol_type_t protocol, const char *rating, const char *stat
 
 int main()
 {
+    state.clear();
+    liveData = state.to<JsonObject>();
+    PI_Serial vmii;
+    vmii.get.raw.qmn = "VMII-1000";
+    vmii.get.raw.qpiri = "230.0 47.8 230.0 50.0 47.8 1000 1000 48.0 51.0 46.0 55.5 54.5 2 02 120 0 1 2 9 01 0 0 54.0 1 1";
+    vmii.q1Reply = "030 5472 00000 00000 05472 05472 01 01 062 039 029 049 00 00 000 5472 3335 13";
+    for (const char *reply : {
+             "235.5 50.0 229.9 50.0 0344 0304 005 407 53.90 050 077 0062 08.5 293.5 00.00 00000 00010110 00 00 02512 110",
+             "NOA",
+             "235.5 50.0 229.9 50.0 0344 0304 005 407 53.90 050 077 0062 08.5 293.5 00.00 00000 00010110 00 00 02512 110"})
+    {
+        vmii.qpigsReply = reply;
+        vmii.qpigs2Reply = "NOA";
+        assert(vmii.PIXX_QPIGS());
+        assert(vmii.PIXX_QPIGS2());
+        assert(vmii.PIXX_Q1());
+        if (std::strcmp(reply, "NOA") == 0)
+        {
+            assert(liveData[DESCR_PV_Total_Input_Power].isNull());
+            assert(liveData[DESCR_PV2_Input_Power].isNull());
+        }
+        else
+        {
+            assert(liveData[DESCR_PV_Input_Power].as<double>() == 2512);
+            assert(liveData[DESCR_PV_Total_Input_Power].as<double>() == 3335);
+            assert(liveData[DESCR_PV2_Input_Power].as<double>() == 823);
+            assert(liveData[DESCR_PV2_Input_Voltage].isNull());
+            assert(liveData[DESCR_PV2_Input_Current].isNull());
+        }
+    }
     cycle(PI30_PIP_GK, gkRating, gkDay, legacy, 79.1, 254);
     cycle(PI30_MAX, maxRating, maxDay, shortFrame, 388.9, 739);
     cycle(PI41, gkRating, gkDay, pi41Frame, 81.6, 408);

@@ -46,13 +46,14 @@ class PI_Serial
         struct
         {
             String qpigs2;
+            String q1, qmn, qpigs;
         } raw;
     } get;
     String response;
     unsigned requests = 0, refinements = 0;
     String requestData(const char *command)
     {
-        assert(std::strcmp(command, "QPIGS2") == 0);
+        assert(std::strcmp(command, "QPIGS2") == 0 || std::strcmp(command, "Q1") == 0);
         ++requests;
         return response;
     }
@@ -61,8 +62,10 @@ class PI_Serial
         ++refinements;
     }
     bool PIXX_QPIGS2();
+    bool PIXX_Q1();
 };
 #include "PI_Serial/QPIGS2.h"
+#include "PI_Serial/Q1.h"
 
 static const char *legacy =
     "0005 079.1 47.20 00254 10000000 0000 0000 0000 000.0 00.00 00000 00477";
@@ -380,8 +383,68 @@ static void errorRepliesForEachLayout()
         "PASS: 24er/25er/PI41 NAK, NOA, CRC, empty, malformed, oversized replies and recovery.");
 }
 
+static void vmiiQ1()
+{
+    // Paired watts from both raw captures uploaded to Discussion #9, 2026-12-26.
+    const unsigned pv1[] = {2512,2519,2515,2522,2511,2517,2520,2508,2517,2512,
+                            0,0,0,0,0,0,0,0,0,0};
+    const unsigned total[] = {3335,3365,3367,3344,3373,3290,3343,3370,3310,3370,
+                             813,814,810,813,811,813,815,815,812,814};
+    const char *q1 = "030 5472 00000 00000 05472 05472 01 01 062 039 029 049 00 00 000 5472 3335 13";
+    const char *qpigs = "235.5 50.0 229.9 50.0 0344 0304 005 407 53.90 050 077 0062 08.5 293.5 00.00 00000 00010110 00 00 02512 110";
+    reset();
+    PI_Serial inverter;
+    inverter.get.raw.qmn = "VMII-1000";
+    for (unsigned i = 0; i < 20; ++i)
+    {
+        inverter.get.raw.qpigs = replaceField(qpigs, 19, std::to_string(pv1[i])).c_str();
+        liveData[DESCR_PV_Input_Power] = pv1[i];
+        inverter.response = replaceField(q1, 16, std::to_string(total[i])).c_str();
+        assert(inverter.PIXX_Q1());
+        expect(DESCR_PV_Input_Power, pv1[i]);
+        expect(DESCR_PV_Total_Input_Power, total[i]);
+        expect(DESCR_PV2_Input_Power, total[i] - pv1[i]);
+        assert(liveData[DESCR_Tracker_Temperature].isNull());
+        assert(liveData[DESCR_Inverter_Charge_State].isNull());
+    }
+    for (const char *bad : {"NOA", "NAK", "ERCRC"})
+    {
+        inverter.response = bad;
+        assert(inverter.PIXX_Q1() == (std::strcmp(bad, "ERCRC") != 0));
+        assert(liveData[DESCR_PV_Total_Input_Power].isNull());
+        assert(liveData[DESCR_PV2_Input_Power].isNull());
+    }
+    inverter.response = q1;
+    for (const char *bad : {"NOA", "NAK", "ERCRC", ""})
+    {
+        inverter.get.raw.qpigs = bad;
+        assert(inverter.PIXX_Q1());
+        assert(liveData[DESCR_PV2_Input_Power].isNull());
+    }
+    inverter.get.raw.qpigs = qpigs;
+    for (const char *bad : {"-1", "watts", "3335x", "2500"})
+    {
+        inverter.response = replaceField(q1, 16, bad).c_str();
+        assert(inverter.PIXX_Q1());
+        assert(liveData[DESCR_PV_Total_Input_Power].isNull());
+        assert(liveData[DESCR_PV2_Input_Power].isNull());
+    }
+    inverter.get.raw.qpigs = replaceField(qpigs, 19, "0").c_str();
+    inverter.response = replaceField(q1, 16, "0").c_str();
+    assert(inverter.PIXX_Q1());
+    expect(DESCR_PV_Total_Input_Power, 0);
+    expect(DESCR_PV2_Input_Power, 0);
+    inverter.get.raw.qmn = "OTHER";
+    reset();
+    inverter.response = q1;
+    assert(inverter.PIXX_Q1());
+    assert(liveData[DESCR_PV_Total_Input_Power].isNull());
+    assert(liveData[DESCR_PV2_Input_Power].isNull());
+}
+
 int main(int argc, char **argv)
 {
+    vmiiQ1();
     existingFormats();
     if (argc == 2 && std::strcmp(argv[1], "--compat") == 0)
         return 0;

@@ -136,6 +136,12 @@ bool PI_Serial::PIXX_Q1()
         pi_clear_json_fields(liveData, Q1_87);
         pi_clear_json_fields(liveData, Q1_22);
         pi_clear_json_fields(liveData, Q1_108);
+        const bool vmii1000 = get.raw.qmn == "VMII-1000" && isPi30LikeProtocol(protocol);
+        if (vmii1000)
+        {
+            liveData.remove(DESCR_PV_Total_Input_Power);
+            liveData.remove(DESCR_PV2_Input_Power);
+        }
 
         const char *const *q1List = nullptr;
         unsigned int q1LList_length = 0;
@@ -174,6 +180,33 @@ bool PI_Serial::PIXX_Q1()
         {
             for (int i = 0; i < 30; ++i)
                 fieldsQ1[i] = fieldsQ1Primary[i];
+        }
+        // Discussion #9: this model's 18-field Q1 contains combined PV watts,
+        // not the temperatures/charge state of the generic 17-field layout.
+        if (vmii1000 && StringCount == 18)
+        {
+            char qpigsBuffer[256];
+            char *qpigsFields[30];
+            get.raw.qpigs.toCharArray(qpigsBuffer, sizeof(qpigsBuffer));
+            if (pi_split_fields(qpigsBuffer, ' ', qpigsFields, 30) != 21)
+                return true;
+            auto watts = [](const char *field) {
+                if (!field || !*field)
+                    return false;
+                for (; *field; ++field)
+                    if (*field < '0' || *field > '9')
+                        return false;
+                return true;
+            };
+            if (!watts(fieldsQ1[16]) || !watts(qpigsFields[19]))
+                return true;
+            const double total = strtod(fieldsQ1[16], nullptr);
+            const double pv1 = strtod(qpigsFields[19], nullptr);
+            if (total < pv1)
+                return true;
+            liveData[DESCR_PV_Total_Input_Power] = total;
+            liveData[DESCR_PV2_Input_Power] = total - pv1;
+            return true;
         }
         if (StringCount >= (int)Q1_108_length)
         {
