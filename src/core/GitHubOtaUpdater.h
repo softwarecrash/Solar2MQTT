@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <functional>
 
 class GitHubOtaUpdater
@@ -26,6 +27,7 @@ public:
     bool requestCheck();
     bool startUpdate();
     String statusJson() const;
+    void statusTo(JsonDocument &doc) const;
     bool isBusy() const;
     // Large status buffers and TLS must not be allocated concurrently. Taking
     // this guard never waits: WebSocket connect callbacks already hold a lock.
@@ -68,6 +70,7 @@ private:
     String _latestVersion;
     String _assetUrl;
     String _assetName;
+    String _releaseUrl;
     String _lastError;
 
     uint32_t _bytesTotal = 0;

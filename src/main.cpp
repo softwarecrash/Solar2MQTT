@@ -46,9 +46,9 @@ WiFiManager wifiManager(server);
 SolarInverterService inverterService(solarState);
 Ds18b20Service ds18b20Service;
 InternalTemperatureService internalTemperatureService;
-MqttHandler mqttHandler(solarState, wifiManager, inverterService);
-StatusLedService statusLedService;
 GitHubOtaUpdater otaUpdater(OTA_GITHUB_OWNER, OTA_GITHUB_REPO, STRVERSION, BUILD_VARIANT);
+MqttHandler mqttHandler(solarState, wifiManager, inverterService, otaUpdater);
+StatusLedService statusLedService;
 WebServerHandler webServerHandler(server, wifiManager, solarState, inverterService, mqttHandler, otaUpdater);
 
 namespace

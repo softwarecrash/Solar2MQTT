@@ -107,6 +107,10 @@ static void actualRelease(bool streaming)
     assert(d["state"] == "update_available");
     assert(d["latest"] == "2.0.4");
     assert(d["asset"] == "Solar2MQTT_wemos_d1_mini32_V2.0.4.bin.ota");
+    assert(d["releaseUrl"].as<String>().startsWith("https://github.com/"));
+    JsonDocument direct;
+    u.statusTo(direct);
+    assert(direct["current"] == d["current"] && direct["state"] == d["state"]);
     assert(ota.url == "https://api.github.com/repos/softwarecrash/Solar2MQTT/releases/latest");
     assert(ota.updateBegins == 0 && ota.closed && ota.http10);
     if (streaming)
@@ -323,6 +327,17 @@ static void versionOrdering()
 }
 static void taskLifecycle()
 {
+    reset();
+    GitHubOtaUpdater retry("softwarecrash", "Solar2MQTT", "V2.0.3", "wemos_d1_mini32");
+    retry.begin([] { return true; });
+    retry._state = GitHubOtaUpdater::State::Error;
+    assert(!retry.startUpdate());
+    retry._assetUrl = "https://example.invalid/previously-matched.bin.ota";
+    assert(retry.startUpdate() && ota.taskCount == 1);
+    assert(!retry.startUpdate());
+    retry.clearTask();
+    dispose(retry);
+
     reset();
     GitHubOtaUpdater u("softwarecrash", "Solar2MQTT", "V2.0.3", "wemos_d1_mini32");
     u.begin([] { return true; });

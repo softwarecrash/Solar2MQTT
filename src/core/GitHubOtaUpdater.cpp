@@ -220,7 +220,7 @@ bool GitHubOtaUpdater::requestCheck()
         return false;
     }
     _bytesDone = _bytesTotal = 0;
-    _latestVersion = _assetUrl = _assetName = _lastError = "";
+    _latestVersion = _assetUrl = _assetName = _releaseUrl = _lastError = "";
     _state = State::Checking;
     _stateTs = millis();
     TaskHandle_t handle = nullptr;
@@ -244,7 +244,8 @@ bool GitHubOtaUpdater::startUpdate()
     if (_lockHandle == nullptr)
         return false;
     lock();
-    if (_state != State::UpdateAvailable || _task != nullptr || _restartPending)
+    const bool retry = _state == State::Error && !_assetUrl.isEmpty();
+    if ((_state != State::UpdateAvailable && !retry) || _task != nullptr || _restartPending)
     {
         unlock();
         return false;
@@ -269,10 +270,20 @@ bool GitHubOtaUpdater::startUpdate()
 
 String GitHubOtaUpdater::statusJson() const
 {
+    JsonDocument doc;
+    statusTo(doc);
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+void GitHubOtaUpdater::statusTo(JsonDocument &doc) const
+{
     String current;
     String latest;
     String asset;
     String error;
+    String releaseUrl;
     uint32_t total = 0;
     uint32_t done = 0;
     State state = State::Idle;
@@ -283,6 +294,7 @@ String GitHubOtaUpdater::statusJson() const
     latest = _latestVersion;
     asset = _assetName;
     error = _lastError;
+    releaseUrl = _releaseUrl;
     total = _bytesTotal;
     done = _bytesDone;
     state = _state;
@@ -291,7 +303,7 @@ String GitHubOtaUpdater::statusJson() const
 
     const uint8_t progress = (total > 0) ? static_cast<uint8_t>((done * 100ULL) / total) : 0;
 
-    JsonDocument doc;
+    doc.clear();
     doc["state"] = (state == State::Idle)              ? "idle"
                    : (state == State::Checking)        ? "checking"
                    : (state == State::UpToDate)        ? "up_to_date"
@@ -303,6 +315,7 @@ String GitHubOtaUpdater::statusJson() const
     doc["current"] = current;
     doc["latest"] = latest;
     doc["asset"] = asset;
+    doc["releaseUrl"] = releaseUrl.isEmpty() ? "https://github.com/" + _owner + "/" + _repo + "/releases" : releaseUrl;
     doc["bytesTotal"] = total;
     doc["bytesDone"] = done;
     doc["progress"] = progress;
@@ -311,9 +324,6 @@ String GitHubOtaUpdater::statusJson() const
         doc["error"] = error;
     }
 
-    String out;
-    serializeJson(doc, out);
-    return out;
 }
 
 void GitHubOtaUpdater::checkTask(void *param)
@@ -391,6 +401,7 @@ void GitHubOtaUpdater::doCheck()
     JsonDocument filter;
     filter["tag_name"] = true;
     filter["name"] = true;
+    filter["html_url"] = true;
     filter["draft"] = true;
     filter["prerelease"] = true;
     JsonObject assetFilter = filter["assets"].to<JsonArray>().add<JsonObject>();
@@ -440,6 +451,7 @@ void GitHubOtaUpdater::doCheck()
 
     lock();
     _latestVersion = latestVersion;
+    _releaseUrl = doc["html_url"] | "";
     unlock();
 
     if (compareVersions(latestVersion, _currentVersion) <= 0)

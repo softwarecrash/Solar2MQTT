@@ -42,6 +42,13 @@ HA messages, including manual requests, queued work, reconnects and in-flight
 cleanup replies. Enabled discovery must still publish and clean up normally.
 This suite is also included in `node tests/host/run.cjs all` and `portable`.
 
+Firmware-update coverage checks the update discovery schema/template, periodic
+checks without automatic installs, explicit command handling, stale-command
+rejection after reconnect, progress/error attributes, non-retained state refresh,
+disabled discovery and timer wrap. `node tests/host/run_github_ota.cjs` separately
+exercises the actual GitHub updater, board asset selection, retry/concurrency
+guards, shared status snapshots and restart handling.
+
 ## Status LED backends
 
 `node tests/host/run_status_led.cjs` compiles the production status LED service

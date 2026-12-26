@@ -14,6 +14,7 @@ function runTests() {
       'const char *getPowMrPiBusStatus(', 'bool hasPowMrPiBusValues(', 'int findPowMrPiBusKey(',
       'bool isPowMrWritableSettingKey(', 'bool isPowMrParallelOnlyKey(',
       'bool stringEqualsAny(', 'bool isPowMrEqualizationKey(', 'bool isDiscoverableValue(',
+      'bool isApprovedHaDiscoveryKey(',
       'String buildDiscoveryTopic(', 'String buildUniqueId(',
       'void purgeHaDiscoveryKey(', 'void purgeHaDiscoveryComponent(',
       'void publishJsonValue(',
@@ -22,11 +23,12 @@ function runTests() {
       'void MqttHandler::publishState()', 'void MqttHandler::publishFlatState(',
       'void MqttHandler::publishObjectSection(', 'void MqttHandler::publishPowMrPiBusAvailability(',
       'void MqttHandler::publishHaDiscovery(bool force)',
+      'void MqttHandler::publishHaFirmwareUpdate(', 'void MqttHandler::loopFirmwareUpdate(',
       'void MqttHandler::publishHaSection(',
       'bool MqttHandler::hasHaDiscoveryTopic(',
       'void MqttHandler::loop()',
       'void MqttHandler::handleMessage(', 'void MqttHandler::startHaDiscoverySweep()',
-      'void MqttHandler::stopHaDiscoverySweep()'
+      'void MqttHandler::stopHaDiscoverySweep()', 'void MqttHandler::setupSubscriptions()'
     ];
     h.write('ha_production.h', signatures.map(signature => {
       const start = source.indexOf(signature);

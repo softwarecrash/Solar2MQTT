@@ -6,6 +6,29 @@
 
 uint32_t testNow = 10000;
 FakeEsp ESP;
+uint32_t esp_random() { static uint32_t n = 0; return ++n; }
+struct OtaMock {
+    int checks = 0, installs = 0;
+    bool busy = false;
+    const char *state = "idle";
+    const char *error = "";
+    bool available = false;
+    unsigned progress = 0;
+    bool requestCheck() { ++checks; return true; }
+    bool startUpdate() { if (busy) return false; ++installs; busy = true; state = "downloading"; return true; }
+    bool isBusy() const { return busy; }
+    void statusTo(JsonDocument &doc) const {
+        doc.clear();
+        doc["state"] = state;
+        doc["current"] = "2.0.6";
+        doc["latest"] = available ? "2.0.7" : "";
+        doc["asset"] = available ? "firmware.bin.ota" : "";
+        doc["releaseUrl"] = "https://github.com/softwarecrash/Solar2MQTT/releases/tag/V2.0.7";
+        doc["bytesTotal"] = 100;
+        doc["progress"] = progress;
+        if (*error) doc["error"] = error;
+    }
+};
 struct SettingsMock {
     bool enabled = false;
     bool json = false;
@@ -27,13 +50,20 @@ struct PubSubClient {
     struct Message { String topic, payload; bool retained; };
     bool online = false;
     std::vector<Message> messages;
+    std::vector<String> subscribed;
+    bool publishOk = true;
     int subscriptions = 0;
     bool connected() const { return online; }
     template<class... Args> bool connect(Args...) { online = true; return true; }
     bool publish(const char *topic, const char *payload, bool retained) {
+        if (!publishOk) return false;
         messages.push_back({topic, payload, retained}); return true;
     }
-    bool subscribe(const char *) { ++subscriptions; return true; }
+    bool subscribe(const char *topic) {
+        subscribed.push_back(topic);
+        if (String(topic).startsWith("homeassistant/")) ++subscriptions;
+        return true;
+    }
     void unsubscribe(const char *) { --subscriptions; }
     void loop() {}
     void disconnect() { online = false; }
@@ -41,7 +71,6 @@ struct PubSubClient {
 bool parseOwnHaDiscoveryTopic(const String &topic, const String &, String &, String &) {
     return topic.startsWith("homeassistant/");
 }
-bool isApprovedHaDiscoveryKey(const char *, const char *, bool) { return false; }
 struct State {
     JsonDocument doc;
     void snapshotTo(JsonDocument &out) { out.set(doc); }
@@ -65,6 +94,10 @@ struct MqttHandler {
     } _inverterService;
     struct { bool getConnectionState() const { return true; } } _wifiManager;
     EnergyBacklog _energyBacklog;
+    OtaMock _otaUpdater;
+    String _firmwareInstallPayload, _lastFirmwareState;
+    uint32_t _nextFirmwareCheckAt = 30000, _lastFirmwarePublish = 0, _lastFirmwareStateSent = 0;
+    bool _pendingFirmwareInstall = false;
     uint32_t publishInterval = 0;
     unsigned long _lastAlivePublish = testNow;
     bool _configured = true, _lastConnected = false, _replayingEnergyBacklog = false;
@@ -82,13 +115,15 @@ struct MqttHandler {
     void loop();
     void triggerHaDiscovery();
     void publishHaDiscovery(bool);
+    void publishHaFirmwareUpdate(JsonDocument &, std::vector<String> &, bool);
+    void loopFirmwareUpdate(uint32_t);
     bool hasHaDiscoveryTopic(const String &) const;
     void handleMessage(char *, uint8_t *, unsigned int);
     void startHaDiscoverySweep();
     void stopHaDiscoverySweep();
     bool usesImmediateStatePublishing() const { return statePublishIntervalMs() == 0; }
     String baseTopic() const { return "solar/test"; }
-    void setupSubscriptions() {}
+    void setupSubscriptions();
     void publishAlive() { _mqtt.publish("solar/test/Alive", "true", true); }
     void triggerFullStatePublish() { _pendingFullPublish = true; }
     uint32_t statePublishIntervalMs() const { return publishInterval; }
@@ -403,7 +438,116 @@ void telemetryIsNotRetained()
     assert(!lastRetainedMessage(handler, "solar/test/LiveData/AC_In_Voltage_L1"));
 }
 
+void firmwareUpdates()
+{
+    const uint32_t savedNow = testNow;
+    MqttHandler handler;
+    settings.enabled = false;
+    handler.loopFirmwareUpdate(100000);
+    assert(handler._otaUpdater.checks == 0 && handler._mqtt.messages.empty());
+    settings.enabled = true;
+    testNow = 10000;
+    assert(handler.ensureConnected());
+    bool subscribed = false;
+    for (const auto &topic : handler._mqtt.subscribed)
+        subscribed = subscribed || topic == "solar/test/Firmware/Install";
+    assert(subscribed);
+    assert(isApprovedHaDiscoveryKey("update", "Firmware", false));
+    assert(isApprovedHaDiscoveryKey("update", "Firmware", true));
+    assert(!isApprovedHaDiscoveryKey("update", "Unknown", false));
+
+    JsonDocument snapshot;
+    std::vector<String> topics;
+    handler.publishHaFirmwareUpdate(snapshot, topics, true);
+    const String configTopic = "homeassistant/update/test-device/Firmware/config";
+    JsonDocument config;
+    assert(!deserializeJson(config, lastRetainedMessage(handler, configTopic)->payload.c_str()));
+    assert(config["device_class"] == "firmware" && !config["retain"].as<bool>());
+    assert(config["state_topic"] == "solar/test/Firmware/State");
+    assert(config["value_template"].as<String>().startsWith("{{ dict(installed_version="));
+    assert(config["payload_install"].as<String>() == handler._firmwareInstallPayload);
+
+    handler.loopFirmwareUpdate(29999);
+    assert(handler._otaUpdater.checks == 0 && handler._otaUpdater.installs == 0);
+    handler.loopFirmwareUpdate(30000);
+    assert(handler._otaUpdater.checks == 1 && handler._otaUpdater.installs == 0);
+    handler._otaUpdater.available = true;
+    handler._otaUpdater.state = "update_available";
+    handler.loopFirmwareUpdate(31000);
+    const String stateTopic = "solar/test/Firmware/State";
+    JsonDocument state;
+    assert(!deserializeJson(state, lastTelemetryMessage(handler, stateTopic)->payload.c_str()));
+    assert(state["installed_version"] == "2.0.6" && state["latest_version"] == "2.0.7");
+    assert(!state["in_progress"].as<bool>() && state["update_percentage"].isNull());
+    assert(state["release_url"] == "https://github.com/softwarecrash/Solar2MQTT/releases/tag/V2.0.7");
+    assert(!lastRetainedMessage(handler, stateTopic));
+
+    const String staleCommand = handler._firmwareInstallPayload;
+    handler._mqtt.online = false;
+    testNow += 6000;
+    assert(handler.ensureConnected());
+    assert(staleCommand != handler._firmwareInstallPayload);
+    char commandTopic[] = "solar/test/Firmware/Install";
+    auto send = [&](const String &value) {
+        handler.handleMessage(commandTopic, reinterpret_cast<uint8_t *>(const_cast<char *>(value.c_str())), value.length());
+    };
+    send("install");
+    send(staleCommand);
+    assert(!handler._pendingFirmwareInstall && handler._otaUpdater.installs == 0);
+    send(handler._firmwareInstallPayload);
+    assert(handler._pendingFirmwareInstall && handler._otaUpdater.installs == 0);
+    handler._otaUpdater.progress = 50;
+    handler.loopFirmwareUpdate(32000);
+    assert(handler._otaUpdater.installs == 1);
+    assert(!deserializeJson(state, lastTelemetryMessage(handler, stateTopic)->payload.c_str()));
+    assert(state["in_progress"].as<bool>() && state["update_percentage"].as<int>() == 50);
+    send(handler._firmwareInstallPayload);
+    handler.loopFirmwareUpdate(33000);
+    assert(handler._otaUpdater.installs == 1);
+
+    handler._otaUpdater.busy = false;
+    handler._otaUpdater.state = "error";
+    handler._otaUpdater.error = "Download failed";
+    handler._mqtt.publishOk = false;
+    const String previous = handler._lastFirmwareState;
+    handler.loopFirmwareUpdate(34000);
+    assert(handler._lastFirmwareState == previous);
+    handler._mqtt.publishOk = true;
+    handler.loopFirmwareUpdate(35000);
+    assert(!deserializeJson(state, lastTelemetryMessage(handler, stateTopic)->payload.c_str()));
+    assert(state["error"] == "Download failed" && !state["in_progress"].as<bool>());
+    assert(state["latest_version"] == "2.0.7");
+    assert(state["status"] == "error");
+    const auto count = handler._mqtt.messages.size();
+    handler.loopFirmwareUpdate(64000);
+    assert(handler._mqtt.messages.size() == count);
+    handler.loopFirmwareUpdate(65000);
+    assert(handler._mqtt.messages.size() == count + 1);
+
+    const auto nextCheck = handler._nextFirmwareCheckAt;
+    handler._otaUpdater.busy = true;
+    handler.loopFirmwareUpdate(nextCheck);
+    assert(handler._otaUpdater.checks == 1);
+    handler._otaUpdater.busy = false;
+    handler.loopFirmwareUpdate(nextCheck + 1);
+    assert(handler._otaUpdater.checks == 2 && handler._otaUpdater.installs == 1);
+    send(handler._firmwareInstallPayload);
+    settings.enabled = false;
+    handler.loopFirmwareUpdate(nextCheck + 2);
+    send(handler._firmwareInstallPayload);
+    assert(!handler._pendingFirmwareInstall && handler._otaUpdater.installs == 1);
+    handler._nextFirmwareCheckAt = 100;
+    settings.enabled = true;
+    handler.loopFirmwareUpdate(0xfffffff0UL);
+    assert(handler._otaUpdater.checks == 2);
+    handler.loopFirmwareUpdate(100);
+    assert(handler._otaUpdater.checks == 3);
+    settings.enabled = false;
+    testNow = savedNow;
+}
+
 int main() {
+    firmwareUpdates();
     assert(String(0u) == "0");
     assert(String(255u) == "255");
     const auto maxUnsigned = std::numeric_limits<unsigned int>::max();

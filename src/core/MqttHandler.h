@@ -13,11 +13,12 @@
 class SolarState;
 class WiFiManager;
 class SolarInverterService;
+class GitHubOtaUpdater;
 
 class MqttHandler
 {
 public:
-    MqttHandler(SolarState &state, WiFiManager &wifiManager, SolarInverterService &inverterService);
+    MqttHandler(SolarState &state, WiFiManager &wifiManager, SolarInverterService &inverterService, GitHubOtaUpdater &otaUpdater);
 
     void begin();
     void loop();
@@ -35,6 +36,7 @@ private:
     SolarState &_state;
     WiFiManager &_wifiManager;
     SolarInverterService &_inverterService;
+    GitHubOtaUpdater &_otaUpdater;
 
     WiFiClient _plainClient;
     WiFiClientSecure _secureClient;
@@ -61,6 +63,12 @@ private:
     unsigned long _lastAlivePublish;
     unsigned long _lastStatePublish;
     std::vector<String> _haDiscoveryTopics;
+    String _firmwareInstallPayload;
+    String _lastFirmwareState;
+    uint32_t _nextFirmwareCheckAt = 30000;
+    uint32_t _lastFirmwarePublish = 0;
+    uint32_t _lastFirmwareStateSent = 0;
+    bool _pendingFirmwareInstall = false;
 
     static void globalCallback(char *topic, uint8_t *payload, unsigned int length);
     void handleMessage(char *topic, uint8_t *payload, unsigned int length);
@@ -77,6 +85,8 @@ private:
     void publishObjectSection(const char *sectionName, JsonObjectConst object);
     void publishRawState(JsonObjectConst rawObject);
     void publishHaDiscovery(bool force);
+    void publishHaFirmwareUpdate(JsonDocument &snapshot, std::vector<String> &currentTopics, bool force);
+    void loopFirmwareUpdate(uint32_t now);
     void publishHaSection(JsonDocument &snapshot,
                           const char *stateSection,
                           JsonObjectConst object,

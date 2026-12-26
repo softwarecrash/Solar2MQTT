@@ -5,6 +5,7 @@ Solar2MQTT supports Home Assistant MQTT discovery. In normal use you do not need
 ## Requirements
 
 1. Working MQTT broker
+   Use a different MQTT base topic for each ESP32.
 2. Solar2MQTT connected to Wi-Fi
 3. MQTT configured in Solar2MQTT
 4. Valid inverter or sensor data already visible in the Web UI
@@ -24,8 +25,25 @@ You can also trigger a rediscovery later from the `Debug` page with the `HA Disc
 - Device information values
 - ESP internal temperature sensor if supported by the chip
 - DS18B20 temperature sensors
+- Solar2MQTT firmware update entity
 
 Only values that actually exist on your device are added.
+
+## Firmware updates
+
+With MQTT discovery enabled, the device adds a `Firmware` update entity. It checks
+for a stable GitHub release after about 30 seconds of uptime while MQTT is
+connected, then every six hours. Installation is always started explicitly from
+Home Assistant and uses the same board-specific OTA updater as the Web UI.
+Only the ESP32 firmware is updated, never the inverter firmware.
+
+The entity reports installed/available versions, a release-notes link, download progress
+and status/error attributes. State is published without retain; discovery and
+availability remain retained. The Install payload changes on each MQTT reconnect
+so stale retained commands cannot trigger an installation. Automations should use
+Home Assistant's update entity, not store or replay the raw MQTT Install payload.
+The state is refreshed at least every 30 seconds to recover after a Home Assistant
+restart without retaining telemetry.
 
 ## MQTT topics
 

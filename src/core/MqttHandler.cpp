@@ -4,8 +4,10 @@
 #include <ArduinoJson.h>
 #include <initializer_list>
 #include <WiFi.h>
+#include <esp_random.h>
 
 #include "core/SettingsPrefs.h"
+#include "core/GitHubOtaUpdater.h"
 #include "core/SolarState.h"
 #include "core/WiFiManager.h"
 #include "solar/HaDiscoveryCatalog.h"
@@ -221,6 +223,9 @@ bool isApprovedHaDiscoveryKey(const char *component, const char *key, bool powMr
     {
         return false;
     }
+
+    if (strcmp(component, "update") == 0 && strcmp(key, "Firmware") == 0)
+        return true;
 
     if (strcmp(component, "sensor") == 0 || strcmp(component, "binary_sensor") == 0)
     {
@@ -483,10 +488,11 @@ void publishJsonValue(PubSubClient &client, const String &topic, JsonVariantCons
 
 MqttHandler *MqttHandler::s_instance = nullptr;
 
-MqttHandler::MqttHandler(SolarState &state, WiFiManager &wifiManager, SolarInverterService &inverterService)
+MqttHandler::MqttHandler(SolarState &state, WiFiManager &wifiManager, SolarInverterService &inverterService, GitHubOtaUpdater &otaUpdater)
     : _state(state),
       _wifiManager(wifiManager),
       _inverterService(inverterService),
+      _otaUpdater(otaUpdater),
       _netClient(&_plainClient),
       _mqtt(_plainClient),
       _energyBacklog(),
@@ -577,6 +583,7 @@ void MqttHandler::loop()
         if (connected)
         {
             _mqtt.loop();
+            loopFirmwareUpdate(now);
             if (_haDiscoverySweepActive &&
                 (now - _haDiscoverySweepStartedMs) >= 5000UL)
             {
@@ -756,6 +763,14 @@ void MqttHandler::handleMessage(char *topic, uint8_t *payload, unsigned int leng
 
     const String topicString(topic);
 
+    if (topicString == baseTopic() + "/Firmware/Install")
+    {
+        if (_settings.get.mqttHAEnabled() && !_firmwareInstallPayload.isEmpty() &&
+            message == _firmwareInstallPayload)
+            _pendingFirmwareInstall = true;
+        return;
+    }
+
     if (_haDiscoverySweepActive && _settings.get.mqttHAEnabled())
     {
         String component;
@@ -857,6 +872,13 @@ bool MqttHandler::ensureConnected()
         return false;
     }
 
+    // Rotate the command payload on reconnect so old retained commands cannot install.
+    char installPayload[40];
+    snprintf(installPayload, sizeof(installPayload), "install:%08x%08x",
+             static_cast<unsigned>(esp_random()), static_cast<unsigned>(esp_random()));
+    _firmwareInstallPayload = installPayload;
+    _pendingFirmwareInstall = false;
+    _lastFirmwareState = "";
     setupSubscriptions();
     if (_settings.get.mqttHAEnabled())
     {
@@ -1268,6 +1290,7 @@ void MqttHandler::publishHaDiscovery(bool force)
     publishHaEspInternalTemperature(snapshot, snapshot["EspData"].as<JsonObjectConst>(), currentTopics, force);
     publishHaDs18b20(snapshot, snapshot["LiveData"].as<JsonObjectConst>(), currentTopics, force);
     publishHaPowMrSettings(snapshot, snapshot["DeviceData"].as<JsonObjectConst>(), currentTopics, force);
+    publishHaFirmwareUpdate(snapshot, currentTopics, force);
 
     if (!force)
     {
@@ -1297,6 +1320,91 @@ void MqttHandler::publishHaDiscovery(bool force)
     }
 
     _haDiscoveryTopics = currentTopics;
+}
+
+void MqttHandler::publishHaFirmwareUpdate(JsonDocument &snapshot,
+                                         std::vector<String> &currentTopics, bool force)
+{
+    const String deviceId = getHaDeviceId();
+    const String topic = buildDiscoveryTopic(deviceId, "update", "Firmware");
+    appendTopicIfMissing(currentTopics, topic);
+    if (!force && hasHaDiscoveryTopic(topic)) return;
+
+    JsonDocument doc;
+    doc["name"] = "Firmware";
+    doc["unique_id"] = buildUniqueId(deviceId, "Update", "Firmware");
+    doc["device_class"] = "firmware";
+    doc["entity_category"] = "config";
+    doc["title"] = "Solar2MQTT";
+    doc["state_topic"] = baseTopic() + "/Firmware/State";
+    doc["json_attributes_topic"] = baseTopic() + "/Firmware/State";
+    // Keep diagnostic attributes out of HA's strict update-state schema.
+    doc["value_template"] = "{{ dict(installed_version=value_json.installed_version, latest_version=value_json.latest_version, release_url=value_json.release_url, in_progress=value_json.in_progress, update_percentage=value_json.update_percentage) | tojson }}";
+    doc["command_topic"] = baseTopic() + "/Firmware/Install";
+    doc["payload_install"] = _firmwareInstallPayload;
+    doc["retain"] = false;
+    doc["availability_topic"] = baseTopic() + "/Alive";
+    doc["payload_available"] = "true";
+    doc["payload_not_available"] = "false";
+    populateDeviceInfo(doc, snapshot);
+    String payload;
+    serializeJson(doc, payload);
+    if (_mqtt.publish(topic.c_str(), payload.c_str(), true))
+        appendTopicIfMissing(_haDiscoveryTopics, topic);
+}
+
+void MqttHandler::loopFirmwareUpdate(uint32_t now)
+{
+    if (!_settings.get.mqttHAEnabled())
+    {
+        _pendingFirmwareInstall = false;
+        return;
+    }
+    if (_pendingFirmwareInstall)
+    {
+        _pendingFirmwareInstall = false;
+        _otaUpdater.startUpdate();
+        _lastFirmwareState = "";
+    }
+    if (static_cast<int32_t>(now - _nextFirmwareCheckAt) >= 0 && !_otaUpdater.isBusy())
+    {
+        if (_otaUpdater.requestCheck()) _nextFirmwareCheckAt = now + 6UL * 60UL * 60UL * 1000UL;
+    }
+    if (!_lastFirmwareState.isEmpty() && now - _lastFirmwarePublish < 1000UL) return;
+    _lastFirmwarePublish = now;
+
+    JsonDocument doc;
+    _otaUpdater.statusTo(doc);
+    const String state = doc["state"] | "idle";
+    const bool downloading = state == "downloading" || state == "success";
+    doc["installed_version"] = doc["current"];
+    doc["latest_version"] = (state == "up_to_date" || !doc["asset"].as<String>().isEmpty())
+                                ? doc["latest"] : doc["current"];
+    doc["title"] = "Solar2MQTT";
+    doc["status"] = state;
+    doc["release_url"] = doc["releaseUrl"];
+    doc["in_progress"] = downloading;
+    if (downloading && doc["bytesTotal"].as<uint32_t>() > 0)
+        doc["update_percentage"] = doc["progress"];
+    else
+        doc["update_percentage"] = nullptr;
+    doc.remove("current");
+    doc.remove("latest");
+    doc.remove("asset");
+    doc.remove("releaseUrl");
+    doc.remove("bytesTotal");
+    doc.remove("bytesDone");
+    doc.remove("progress");
+    doc.remove("busy");
+    doc.remove("state");
+    String payload;
+    serializeJson(doc, payload);
+    if ((payload != _lastFirmwareState || now - _lastFirmwareStateSent >= 30000UL) &&
+        _mqtt.publish((baseTopic() + "/Firmware/State").c_str(), payload.c_str(), false))
+    {
+        _lastFirmwareState = payload;
+        _lastFirmwareStateSent = now;
+    }
 }
 
 void MqttHandler::publishHaSection(JsonDocument &snapshot,
@@ -1901,6 +2009,8 @@ bool MqttHandler::hasHaDiscoveryTopic(const String &topic) const
 
 void MqttHandler::setupSubscriptions()
 {
+    if (_settings.get.mqttHAEnabled())
+        _mqtt.subscribe((baseTopic() + "/Firmware/Install").c_str());
     const String commandTopic = baseTopic() + "/DeviceControl/Set_Command";
     _mqtt.subscribe(commandTopic.c_str());
 
